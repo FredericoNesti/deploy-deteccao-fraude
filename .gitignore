@@ -218,3 +218,22 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Dados, caches, modelos e relatórios gerados pelo projeto
+/projeto/data/**
+!/projeto/data/.gitkeep
+!/projeto/data/raw/
+!/projeto/data/raw/.gitkeep
+/projeto/artifacts/**
+!/projeto/artifacts/.gitkeep
+artifacts/
+!/projeto/artifacts/
+!/projeto/artifacts/.gitkeep
+/projeto/reports/**
+!/projeto/reports/.gitkeep
+
+# Credenciais locais do Kaggle
+kaggle.json
+access_token
+.kaggle/
+!.env.example

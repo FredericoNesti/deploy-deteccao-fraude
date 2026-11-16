@@ -1,0 +1,6 @@
+# Preencha com um bundle produzido pelo POST /v1/train. Não há treino no startup.
+# Os caminhos são vistos de dentro do container; podem apontar a versões diferentes.
+# Exemplo:
+# models:
+#   random_forest: /models/training/random_forest/20261115T150000Z-0123456789ab
+models: {}

@@ -1,0 +1,405 @@
+# Detecção de fraude em cartões de crédito
+
+Implementação orientada a objetos do notebook
+[Credit Card Fraud Detection Predictive Models, de Gabriel Preda](https://www.kaggle.com/code/gpreda/credit-card-fraud-detection-predictive-models),
+versão 34 consultada em 15/11/2026. Usa o dataset
+[Credit Card Fraud Detection, do Machine Learning Group da ULB](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud).
+Esta etapa prepara código, treinamento e inferência para um futuro deploy; não provisiona serviços.
+
+## Instalação
+
+Execute a partir de `deploy-deteccao-fraude/projeto`, com Python 3.11 ou superior:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[boosting,dev]'
+```
+
+Para instalar somente Random Forest e AdaBoost, use `python -m pip install -e .`.
+O extra `boosting` adiciona CatBoost, XGBoost e LightGBM; `dev` adiciona pytest e Ruff.
+
+## Baixar os dados
+
+```bash
+fraude download
+```
+
+O comando usa o [KaggleHub oficial](https://github.com/Kaggle/kagglehub), baixa
+`mlg-ulb/creditcardfraud` e coloca o CSV em **`data/raw/creditcard.csv`**.
+O cache fica em `data/raw/.kagglehub/`, salvo se `KAGGLEHUB_CACHE` já estiver configurado.
+Os caminhos padrão são relativos à pasta do projeto, mesmo ao executar de outro diretório.
+Se o CSV já existir, ele é reutilizado. Para baixar novamente:
+
+```bash
+fraude download --force
+```
+
+Datasets públicos podem ser acessados sem autenticação. Se o Kaggle exigir login,
+aceite os termos na página do dataset e configure uma credencial conforme a
+[documentação de autenticação](https://github.com/Kaggle/kagglehub#authenticate):
+`KAGGLE_API_TOKEN` no ambiente, `~/.kaggle/access_token` ou a chave legada
+`~/.kaggle/kaggle.json`. Não coloque credenciais no código.
+
+Toda a pasta `data/`, incluindo caches e downloads parciais, está no `.gitignore`
+do repositório; somente os marcadores `.gitkeep` são versionáveis. Modelos e relatórios
+gerados também são ignorados. Caso use `--data-dir` fora de `data/`, adicione esse
+destino ao seu `.gitignore`.
+
+## Analisar, treinar e prever
+
+```bash
+# Estatísticas e gráficos exportados para reports/eda/
+fraude eda
+
+# Execução padrão: Random Forest e AdaBoost
+fraude train
+
+# Todos os experimentos do notebook, incluindo LightGBM com validação cruzada
+fraude train --models all
+
+# Selecionar algoritmos individualmente
+fraude train --models xgboost lightgbm
+
+# Inferência: CSV com Time, V1...V28 e Amount; Class é opcional e ignorada
+fraude predict --input data/raw/transacoes.csv
+```
+
+`fraude` também pode ser chamado como `python -m fraud_detection`.
+Use `fraude train --help` para configurar estimadores, iterações, folds, threads,
+seed, limiar e caminhos. A execução completa pode ser demorada, especialmente CatBoost
+com profundidade 12 e LightGBM com cinco folds.
+
+O treino gera em `artifacts/`:
+
+- `model.joblib`: vencedor com contrato de features, ensemble de folds quando aplicável e limiar.
+- `metrics.json`: configuração, versões, tamanhos/classes das partições, métricas de validação,
+  métricas out-of-fold quando aplicáveis e teste final do vencedor.
+- `<modelo>_feature_importance.csv`: importância das 30 features por algoritmo.
+
+`predict` gera `reports/predictions.csv` com `fraud_probability` e `prediction`, na ordem
+das linhas de entrada. Carregue arquivos joblib apenas de fontes confiáveis e use o mesmo
+ambiente de dependências do treinamento para inferência.
+
+## Organização
+
+```text
+projeto/
+├── pyproject.toml
+├── src/fraud_detection/
+│   ├── config.py       # TrainingConfig e contrato de features
+│   ├── data.py         # KaggleDownloader, CreditCardDataset e DataSplit
+│   ├── eda.py          # ExploratoryAnalysis
+│   ├── models.py       # ModelFactory, ModelTrainer e FraudModel
+│   ├── evaluation.py   # FraudEvaluator
+│   ├── pipeline.py     # FraudTrainingPipeline e FraudPredictor
+│   └── cli.py          # Comandos download, eda, train e predict
+├── tests/
+├── data/raw/           # CSV e cache ignorados pelo Git
+├── artifacts/          # Modelos e métricas ignorados pelo Git
+└── reports/            # EDA e predições ignoradas pelo Git
+```
+
+## Correspondência com o notebook
+
+| Etapa original | Implementação |
+| --- | --- |
+| Carregamento e inspeção | `CreditCardDataset`: valida 30 features numéricas, valores finitos e Class binária |
+| Distribuições, correlações, Amount/Time/Hour | `ExploratoryAnalysis`: CSVs e PNGs, sem dependência de Jupyter |
+| Random Forest / AdaBoost | `ModelFactory`: 100 estimadores, seed 2018, learning rate 0.8 no AdaBoost |
+| CatBoost | 500 iterações, profundidade 12, learning rate 0.02 |
+| XGBoost | Até 1.000 iterações, profundidade 2, learning rate 0.039 e early stopping |
+| LightGBM | Até 1.000 iterações, 7 folhas, profundidade 4, peso positivo 150 |
+| LightGBM com KFold | `ModelTrainer`: cinco folds estratificados, até 2.000 iterações por fold, probabilidades/importâncias médias |
+| Avaliação e importância das variáveis | `FraudEvaluator` e artefatos exportados pelo pipeline |
+
+Adaptações deliberadas:
+
+- As divisões usam estratificação, preservando as proporções do notebook: 64% treino,
+  16% validação e 20% teste. CV usa somente os 64% de treino; os modelos dos folds
+  são comparados na validação externa. O teste não participa do early stopping nem da seleção.
+- ROC-AUC usa probabilidades em todos os modelos. O notebook usava classes previstas
+  para alguns algoritmos, tornando a comparação inconsistente.
+- A seleção usa **Average Precision (AP)** na validação por causa do desbalanceamento.
+  AP resume a curva precisão-recall; não é a integral trapezoidal dessa curva.
+  Também são salvos precision, recall, F1 e matriz de confusão (linhas: real; colunas:
+  previsto; ordem: 0, 1). O limiar padrão é 0.5 e precisa ser avaliado para o futuro uso operacional.
+- O modelo vencedor permanece ajustado no treino (ou nos folds), preservando a avaliação
+  registrada. Não há reajuste automático com teste ou validação.
+- AdaBoost usa o SAMME atual porque SAMME.R foi removido do scikit-learn.
+  LightGBM usa callbacks atuais; a importância no CV vem dos modelos de cada fold,
+  corrigindo a referência ao `clf` externo presente no notebook.
+- Gráficos interativos e KDEs viraram figuras estáticas e histogramas normalizados.
+  Regressões Amount/V20,V7,V2,V5 e estatísticas horárias foram mantidas. `Hour` continua
+  exclusiva da EDA. Não se aplica normalização ou reamostragem adicional aos modelos de árvores.
+
+Essas mudanças e as versões das bibliotecas impedem prometer números idênticos aos do notebook.
+A divisão aleatória segue o experimento original; uma avaliação temporal e um limiar definido
+por custo de fraude devem ser considerados antes do deploy.
+
+## Verificação
+
+```bash
+python -m pytest -q
+ruff check src tests
+```
+
+Os testes usam dados sintéticos e simulam a rede para validar download, contrato dos dados,
+ausência de sobreposição entre partições, métricas probabilísticas, treinamento, exportação,
+inferência e EDA. Testes dos modelos opcionais são pulados quando o extra `boosting` não está instalado.
+
+## API FastAPI e Docker
+
+A API adiciona treino explícito, inferência e avaliação de um modelo já treinado. Não treina
+ao iniciar e não promove automaticamente um modelo recém-treinado. Esta entrega contém
+a API, imagem Docker, Compose e configurações YAML locais; cloud, CI/CD e promoção serão
+organizados na próxima etapa. Não há URL pública nesta etapa.
+
+Execute na pasta `projeto/`:
+
+```bash
+# O download dos dados é explícito e feito antes do treino.
+source .venv/bin/activate
+python -m pip install -e '.[boosting,dev]'
+fraude download
+
+# Linux: ajuste UID/GID em .env se não forem 1000.
+cp .env.example .env
+docker compose up --build -d
+```
+
+O Compose monta `data/raw/` somente para leitura, `configs/` somente para leitura e
+`artifacts/` para leitura de modelos e escrita dos resultados de treino. Dados, modelos,
+caches e relatórios são ignorados pelo Git e pelo build Docker. `.env` também é ignorado;
+`.env.example` é versionável. O container executa sem root, com um worker.
+
+Acesse Swagger em **http://localhost:8000/docs**, ReDoc em `/redoc` e o contrato gerado
+em `/openapi.json`. Para executar sem Docker:
+
+```bash
+uvicorn fraud_detection.api.app:app --host 127.0.0.1 --port 8000
+```
+
+### Parâmetros e configurações
+
+As três chamadas principais recebem JSON com:
+
+| Parâmetro | Regra |
+| --- | --- |
+| `model_type` | Obrigatório: `random_forest`, `adaboost`, `catboost`, `xgboost`, `lightgbm` ou `lightgbm_cv` |
+| `configuration_artifact` | Obrigatório: nome de um arquivo YAML dentro de `CONFIG_DIR`, por exemplo `random_forest.yaml` |
+| `threshold` | Opcional: número finito estritamente entre 0 e 1; **padrão 0.9** |
+| `dataset` | Treino: CSV rotulado em `DATA_DIR`, padrão `creditcard.csv`. Teste: CSV rotulado obrigatório |
+| `transaction` | Apenas inferência: objeto com exatamente `Time`, `V1` até `V28` e `Amount` |
+
+Os nomes dos arquivos não aceitam subdiretórios ou travessia com `../`. Os caminhos
+do modelo de inferência não são recebidos do cliente: são definidos no manifesto do Docker.
+Os arquivos de configuração são artefatos declarativos montados pelo operador, não uploads.
+O tipo informado deve coincidir com `model_type` no YAML.
+
+Há um YAML inicial para cada algoritmo em `configs/`. Campos aceitos: `model_type`,
+`random_state`, `test_size`, `valid_size`, `n_estimators`, `max_rounds`, `early_stopping`,
+`folds`, `n_jobs` e `threshold`. Os hiperparâmetros específicos restantes preservam os
+valores do notebook em `ModelFactory`. Campos desconhecidos são rejeitados.
+`configuration.yaml` salvo no bundle contém todos os valores resolvidos do treino.
+
+**Limiar por chamada:** a probabilidade continua a mesma e a decisão é
+`fraud_probability >= threshold`. No treino, o valor da requisição é salvo no modelo,
+nos metadados e nas métricas. Na inferência e no teste, vale somente para aquela chamada;
+não altera o modelo em memória ou em disco. Se omitido, vale 0.9 inclusive quando o
+artefato foi treinado com outro limiar. A API prevalece sobre `threshold` no YAML.
+O fingerprint de configuração ignora apenas o limiar; as demais opções devem coincidir
+com o artefato carregado. Assim é possível variar a política de decisão sem retreinar.
+
+O padrão 0.9 atende ao valor solicitado e exige um score alto para sinalizar fraude.
+Ele não representa um ótimo validado: pode reduzir recall; compare precision, recall e
+custos de falsos positivos/negativos antes do deploy. Os scores dos modelos não são
+necessariamente probabilidades calibradas. O comando CLI anterior `fraude train` mantém
+seu próprio padrão 0.5; o padrão **da API** é 0.9.
+
+### Treino: `POST /v1/train`
+
+```bash
+curl --fail-with-body -X POST http://localhost:8000/v1/train \
+  -H 'Content-Type: application/json' \
+  -d '{"model_type":"random_forest","configuration_artifact":"random_forest.yaml","dataset":"creditcard.csv","threshold":0.9}'
+```
+
+Retorna **201** após terminar o treinamento síncrono. A resposta inclui `model_type`,
+`model_version`, `artifact_directory`, `files` e `test_metrics`. Exemplo do formato de
+diretório retornado: `/outputs/training/random_forest/<versao>`. No host, ele corresponde a
+`artifacts/training/random_forest/<versao>/` e contém:
+
+- `model.joblib`: estimador/ensemble treinado, features e limiar.
+- `metadata.json`: formato do bundle, versão única, instante UTC, tipo, features, limiar,
+  métricas do teste reservado, versões das bibliotecas e SHA-256 do modelo/configuração.
+- `configuration.yaml`: configuração resolvida e limiar usado no treino.
+- `metrics.json` e `<tipo>_feature_importance.csv`: resultados completos do experimento.
+
+Cada treino recebe uma versão independente, com timestamp UTC e identificador aleatório;
+nunca sobrescreve o modelo servido. O bundle é publicado por renomeação da pasta somente
+quando estiver completo. Falhas removem arquivos temporários. O serviço permite um treino
+por processo; uma segunda solicitação simultânea recebe **409**. Não há fila persistente.
+O treino usa as divisões estratificadas já documentadas, sem usar o teste para ajuste.
+
+### Referenciar o artefato no Docker
+
+Depois de treinar, copie a versão retornada para `configs/serving.yaml`:
+
+```yaml
+models:
+  random_forest: /models/training/random_forest/<versao>
+  # xgboost: /models/training/xgboost/<outra-versao>
+```
+
+`/models` é a montagem somente de leitura de `artifacts/`. O YAML inicial tem `models: {}`:
+a API fica disponível para treino, mas readiness responde 503 até haver modelos carregados.
+Para carregar o bundle explicitamente após alterar o manifesto:
+
+```bash
+docker compose restart api
+```
+
+Esse reinício local exemplifica a seleção do artefato; a estratégia de promoção/deploy fica
+para depois. O arquivo de configuração passado nas chamadas deve conter os mesmos parâmetros
+do treino, exceto `threshold`. Para preservar versões diferentes, use YAMLs com nomes distintos,
+por exemplo `random_forest-v2.yaml`.
+
+Os modelos são carregados uma vez na inicialização. O serviço confere checksum, tipo, lista
+de features e consistência dos metadados antes de servir. Artefato ausente ou corrompido
+mantém liveness, mas impede readiness. Use apenas bundles confiáveis: SHA-256 detecta
+alteração acidental, não substitui assinatura e não torna joblib seguro para conteúdo não confiável.
+Os bundles da API incluem metadados; um `model.joblib` isolado do CLI não basta para serving.
+
+### Inferência: `POST /v1/predict`
+
+Exemplo estrutural com 30 features (valores ilustrativos, não uma transação real):
+
+```bash
+curl --fail-with-body -X POST http://localhost:8000/v1/predict \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model_type":"random_forest",
+    "configuration_artifact":"random_forest.yaml",
+    "threshold":0.9,
+    "transaction":{
+      "Time":0,"V1":0,"V2":0,"V3":0,"V4":0,"V5":0,"V6":0,"V7":0,
+      "V8":0,"V9":0,"V10":0,"V11":0,"V12":0,"V13":0,"V14":0,
+      "V15":0,"V16":0,"V17":0,"V18":0,"V19":0,"V20":0,"V21":0,
+      "V22":0,"V23":0,"V24":0,"V25":0,"V26":0,"V27":0,"V28":0,"Amount":10
+    }
+  }'
+```
+
+Retorna **200**, com este formato (score/versão abaixo são apenas ilustrativos):
+
+```json
+{
+  "model_type": "random_forest",
+  "model_version": "20261115T150000Z-0123456789ab",
+  "fraud_probability": 0.12,
+  "prediction": 0,
+  "decision": "not_fraud",
+  "threshold": 0.9
+}
+```
+
+Features devem ser números finitos; strings numéricas, booleanos, features ausentes ou
+extras, `NaN` e infinitos são rejeitados. `Time` e `Amount` devem ser não negativos.
+Os nomes têm a mesma capitalização do dataset. A ordem recebida é normalizada pelo
+contrato salvo do modelo. Esta API recebe uma transação por chamada; o CLI mantém inferência em lote.
+
+### Teste do modelo: `POST /v1/test`
+
+```bash
+curl --fail-with-body -X POST http://localhost:8000/v1/test \
+  -H 'Content-Type: application/json' \
+  -d '{"model_type":"random_forest","configuration_artifact":"random_forest.yaml","dataset":"test.csv","threshold":0.9}'
+```
+
+Coloque `test.csv` em `data/raw/`, contendo as 30 features e `Class` com ambas as classes.
+Use um conjunto independente, não usado no treino nem na escolha de parâmetros. O endpoint
+avalia **todas as linhas fornecidas**, sem retreinar, sem dividir os dados e sem alterar o modelo.
+Ele não verifica a independência estatística do CSV. Retorna **200** com tipo, versão,
+número de linhas e `metrics`: ROC-AUC, Average Precision, precision, recall, F1, limiar
+efetivo e matriz de confusão na ordem `[0, 1]`. As duas primeiras métricas não dependem do limiar.
+
+### Healthcheck e metadados
+
+| Endpoint | Resposta |
+| --- | --- |
+| `GET /health` | Alias de liveness; 200 com `status: alive` |
+| `GET /health/live` | 200 enquanto a API responde, independentemente do modelo |
+| `GET /health/ready` | 200 com `status: ready` se todos os modelos do manifesto estiverem carregados; caso contrário 503 com `status: not_ready` |
+| `GET /v1/models/{model_type}` | Metadados do modelo em memória; 503 se indisponível |
+
+Readiness inclui `loaded_models`, com os tipos carregados. O `HEALTHCHECK` do Docker e do
+Compose consulta liveness a cada 30 segundos, com timeout de 5 segundos, carência inicial
+de 20 segundos e três tentativas. Isso permite que o container sem modelo continue utilizável
+para treino; um futuro balanceador deve usar **readiness** para tráfego de inferência.
+
+```bash
+curl http://localhost:8000/health
+curl --fail-with-body http://localhost:8000/health/ready
+curl --fail-with-body http://localhost:8000/v1/models/random_forest
+docker compose ps
+```
+
+### Erros e variáveis de ambiente
+
+Erros de negócio, validação e HTTP usam o mesmo envelope:
+
+```json
+{"error":{"code":"model_unavailable","message":"O modelo solicitado não está carregado."}}
+```
+
+| Status | Situação |
+| --- | --- |
+| 404 | Arquivo/configuração/dataset inexistente ou rota desconhecida |
+| 409 | Tipo incompatível, configuração diferente da do artefato ou treino ocupado |
+| 422 | JSON/feature/limiar/configuração/dataset inválido |
+| 503 | Modelo solicitado indisponível |
+| 500 | Falha interna, com detalhes apenas no log do servidor |
+
+A resposta 503 de **readiness** usa o contrato de health, não o envelope de erro.
+
+| Variável | Docker / finalidade |
+| --- | --- |
+| `API_PORT` | Porta publicada no host, padrão 8000 (Compose) |
+| `IMAGE_TAG` | Tag da imagem, padrão `local`; futuramente use o hash do commit |
+| `LOCAL_UID`, `LOCAL_GID` | UID/GID do usuário no Compose para escrever em `artifacts/` |
+| `CONFIG_DIR` | `/app/configs`: YAMLs de configuração |
+| `DATA_DIR` | `/data`: datasets para treino e teste |
+| `TRAINING_OUTPUT_DIR` | `/outputs/training`: bundles gerados |
+| `MODEL_MANIFEST` | `/app/configs/serving.yaml`: mapa de tipos para diretórios de bundles |
+
+O Compose define os quatro caminhos internos explicitamente; para alterá-los, ajuste
+também os volumes no YAML. Fora do Docker, a aplicação lê essas variáveis do ambiente;
+não carrega `.env` automaticamente. O Compose lê `.env` para interpolar porta, tag e UID/GID.
+
+A API desta etapa não implementa autenticação. Antes de publicar, proteger os endpoints
+via gateway/OIDC, separar autorização de treino e inferência, limitar requisições e
+mover treinos longos para workers/jobs. Hoje o treino é síncrono, com um worker Uvicorn,
+e pode competir por CPU/memória com inferência. Não há hot reload dos artefatos nem deploy automático.
+
+### Testes da API
+
+```bash
+python -m pytest -q
+ruff check src tests
+docker compose config --quiet
+```
+
+Os testes cobrem treino e bundle versionado, inferência de exemplo conhecido comparada
+ao modelo salvo, limiar padrão 0.9 e sobrescrito, validação de features, avaliação sem treino,
+ausência de promoção automática, healthchecks, corrupção de artefato, incompatibilidade
+de configuração, caminhos inválidos e contrato OpenAPI. Não exigem download do dataset.
+
+Para registrar as versões exatas do seu ambiente após a instalação:
+
+```bash
+python -m pip freeze > artifacts/environment.txt
+```
+
+Os créditos e links para o notebook e dataset estão acima; consulte os termos e licenças
+dos materiais originais antes de redistribuí-los. A licença do repositório permanece em `../LICENSE`.

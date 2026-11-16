@@ -1,0 +1,17 @@
+.git
+.venv
+.pytest_cache
+.ruff_cache
+__pycache__
+**/__pycache__
+*.egg-info
+**/*.egg-info
+data
+artifacts
+reports
+tests
+.env
+.env.*
+kaggle.json
+access_token
+.kaggle

@@ -1,0 +1,6 @@
+model_type: lightgbm_cv
+random_state: 2018
+max_rounds: 1000
+early_stopping: 50
+folds: 5
+n_jobs: 2

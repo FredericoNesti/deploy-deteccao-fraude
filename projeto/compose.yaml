@@ -1,0 +1,25 @@
+services:
+  api:
+    build: .
+    image: deteccao-fraude:${IMAGE_TAG:-local}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    environment:
+      CONFIG_DIR: /app/configs
+      DATA_DIR: /data
+      TRAINING_OUTPUT_DIR: /outputs/training
+      MODEL_MANIFEST: /app/configs/serving.yaml
+    volumes:
+      - ./configs:/app/configs:ro
+      - ./data/raw:/data:ro
+      - ./artifacts:/models:ro
+      - ./artifacts:/outputs
+    init: true
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3

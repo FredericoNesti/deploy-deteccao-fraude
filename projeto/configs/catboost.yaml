@@ -1,0 +1,5 @@
+model_type: catboost
+random_state: 2018
+max_rounds: 500
+early_stopping: 50
+n_jobs: 2
