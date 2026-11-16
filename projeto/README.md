@@ -144,7 +144,8 @@ python -m pytest -q
 ruff check src tests
 ```
 
-Os testes usam dados sintéticos e simulam a rede para validar download, contrato dos dados,
+Os testes combinam dados sintéticos e amostras reais versionadas e simulam a rede
+para validar download, contrato dos dados,
 ausência de sobreposição entre partições, métricas probabilísticas, treinamento, exportação,
 inferência e EDA. Testes dos modelos opcionais são pulados quando o extra `boosting` não está instalado.
 
@@ -152,8 +153,8 @@ inferência e EDA. Testes dos modelos opcionais são pulados quando o extra `boo
 
 A API adiciona treino explícito, inferência e avaliação de um modelo já treinado. Não treina
 ao iniciar e não promove automaticamente um modelo recém-treinado. Esta entrega contém
-a API, imagem Docker, Compose e configurações YAML locais; cloud, CI/CD e promoção serão
-organizados na próxima etapa. Não há URL pública nesta etapa.
+a API, imagem Docker, Compose, configurações YAML locais e CI de testes; cloud, deploy
+automático e promoção serão organizados na próxima etapa. Não há URL pública nesta etapa.
 
 Execute na pasta `projeto/`:
 
@@ -393,7 +394,9 @@ docker compose config --quiet
 Os testes cobrem treino e bundle versionado, inferência de exemplo conhecido comparada
 ao modelo salvo, limiar padrão 0.9 e sobrescrito, validação de features, avaliação sem treino,
 ausência de promoção automática, healthchecks, corrupção de artefato, incompatibilidade
-de configuração, caminhos inválidos e contrato OpenAPI. Não exigem download do dataset.
+de configuração, caminhos inválidos e contrato OpenAPI. Também validam todas as rotas,
+os formatos das respostas e erros e duas transações reais reservadas do dataset.
+Não exigem download do dataset.
 
 Para registrar as versões exatas do seu ambiente após a instalação:
 
@@ -403,3 +406,66 @@ python -m pip freeze > artifacts/environment.txt
 
 Os créditos e links para o notebook e dataset estão acima; consulte os termos e licenças
 dos materiais originais antes de redistribuí-los. A licença do repositório permanece em `../LICENSE`.
+
+## Testes automáticos no GitHub Actions
+
+O workflow [`tests.yml`](../.github/workflows/tests.yml), na raiz do repositório,
+executa a cada **push em qualquer branch**, em **pull requests** e manualmente pela
+aba **Actions → Testes e contrato da API → Run workflow**. Cada execução usa runners
+Ubuntu com Python **3.11 e 3.12**, instala `.[boosting,dev]`, verifica o código com Ruff
+e executa toda a suíte pytest, incluindo os seis algoritmos disponíveis.
+Uma falha de estilo ou teste deixa o check do commit vermelho. O relatório JUnit fica
+nos artefatos `testes-python-3.11` e `testes-python-3.12` de cada execução.
+
+### Cobertura do contrato
+
+- Healthchecks `/health`, `/health/live` e `/health/ready`, antes e depois de carregar o modelo.
+- Treino `/v1/train`, bundle versionado e ausência de promoção automática.
+- Metadados `/v1/models/{model_type}`, inferência `/v1/predict` e avaliação `/v1/test` sem retreino.
+- Validação das respostas pelos modelos públicos do contrato, status HTTP, campos e conteúdo JSON.
+- Entradas obrigatórias, tipos de modelo, campos extras, nomes de arquivos, limiares inválidos
+  e as 30 features; rejeição de texto, booleanos, nulos e valores não finitos.
+- Erros 404, 405, 409, 422, 500 e 503; envelope padronizado, treino ocupado,
+  configuração inválida e proteção dos detalhes internos na resposta 500.
+- OpenAPI, Swagger e ReDoc; rotas, schemas de resposta, features obrigatórias,
+  tipos de modelo e limiar padrão 0.9.
+
+### Exemplos reais de fraude e não fraude
+
+Os arquivos em [`tests/fixtures/`](tests/fixtures/) foram extraídos do CSV local
+`data/raw/creditcard.csv`, do dataset `mlg-ulb/creditcardfraud`:
+
+| Arquivo | Conteúdo e finalidade |
+| --- | --- |
+| `creditcard_examples.csv` | Primeira transação de cada classe: índice 0 (`Class=0`, não fraude) e índice 541 (`Class=1`, fraude confirmada pelo rótulo do dataset); índices começam em zero e não contam o cabeçalho |
+| `creditcard_train.csv` | Próximas 200 transações de cada classe, totalizando 400 linhas, sem incluir os dois exemplos reservados |
+| `provenance.json` | Origem, regra de seleção, índices originais e SHA-256 do CSV original e dos dois arquivos de teste |
+
+O teste `test_complete_lifecycle_with_real_fraud_and_non_fraud` treina uma Random Forest
+com 32 árvores e seed padrão 2018 pela própria API, usando somente o arquivo de treino.
+Depois carrega o bundle por manifesto em uma nova instância e envia os dois exemplos
+reais a `/v1/predict`, sem `Class` no JSON. Exige que a fraude retorne `prediction=1` e
+`decision=fraud`, e que a transação legítima retorne `prediction=0` e `decision=not_fraud`,
+com o limiar padrão **0.9**. Confere também a probabilidade contra o modelo salvo,
+a versão servida e a avaliação das duas linhas em `/v1/test`.
+
+A suíte confere os checksums das amostras e a ausência de sobreposição entre treino e
+exemplos. Esses arquivos pequenos ficam versionados fora de `data/`, permitindo executar
+a CI sem baixar o dataset completo, acessar Kaggle ou configurar credenciais.
+As 400 linhas são uma amostra balanceada para regressão funcional; os dois exemplos
+reservados não estimam o desempenho do modelo em produção.
+
+Para executar os mesmos checks localmente, dentro de `projeto/`:
+
+```bash
+python -m pip install -e '.[boosting,dev]'
+python -m ruff check src tests
+python -m pytest -ra --junitxml=reports/tests.xml
+
+# Somente os novos testes de contrato e exemplos reais
+python -m pytest -q tests/test_api_contract.py
+```
+
+O workflow passa a rodar quando estas alterações forem commitadas e enviadas ao
+repositório GitHub `deploy-deteccao-fraude`. O disparo ocorre após o push; para impedir
+merge com falhas, configure o check como obrigatório na proteção da branch no GitHub.
