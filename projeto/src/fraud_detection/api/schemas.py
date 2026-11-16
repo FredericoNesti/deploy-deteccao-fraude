@@ -90,7 +90,7 @@ class ModelConfiguration(Contract):
     """YAML declarativo: não permite escolher paths de saída nem executar código."""
 
     model_type: ModelType
-    random_state: int = 2018
+    random_state: int | None = 2018
     test_size: float = Field(default=0.2, gt=0, lt=1)
     valid_size: float = Field(default=0.2, gt=0, lt=1)
     n_estimators: int = Field(default=100, ge=1, le=10000)

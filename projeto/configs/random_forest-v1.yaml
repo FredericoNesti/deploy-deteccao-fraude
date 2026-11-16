@@ -1,0 +1,15 @@
+# Experimento v1: baseline com 100 árvores.
+# O nome do arquivo identifica a configuração, não a versão final do artefato.
+# POST /v1/train gera uma versão única e um bundle separado a cada execução.
+model_type: random_forest
+random_state: 1234
+n_estimators: 500
+n_jobs: 6
+
+# Mesmas partições na v1 e v2 para permitir comparação.
+test_size: 0.2
+valid_size: 0.2
+
+# Limiar inicial, a reavaliar nesta versão após o treino.
+# Na API, o threshold da requisição prevalece; se omitido, vale 0.9.
+threshold: 0.5

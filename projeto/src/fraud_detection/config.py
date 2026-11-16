@@ -14,7 +14,7 @@ class TrainingConfig:
     data_path: Path = PROJECT_ROOT / "data" / "raw" / "creditcard.csv"
     output_dir: Path = PROJECT_ROOT / "artifacts"
     models: tuple[str, ...] = ("random_forest", "adaboost")
-    random_state: int = 2018
+    random_state: int | None = 2018
     test_size: float = 0.20
     valid_size: float = 0.20
     n_estimators: int = 100

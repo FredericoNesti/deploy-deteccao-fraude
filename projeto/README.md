@@ -204,6 +204,21 @@ Há um YAML inicial para cada algoritmo em `configs/`. Campos aceitos: `model_ty
 valores do notebook em `ModelFactory`. Campos desconhecidos são rejeitados.
 `configuration.yaml` salvo no bundle contém todos os valores resolvidos do treino.
 
+`random_state` aceita um inteiro ou `null` no YAML. O padrão, quando o campo é
+omitido, continua sendo `2018`. Exemplo para treinar sem uma seed fixa:
+
+```yaml
+model_type: random_forest
+random_state: null
+n_estimators: 100
+```
+
+Com `null`, a divisão dos dados e o treinamento deixam de ter reprodutibilidade
+garantida entre execuções. Para comparar versões nas mesmas partições, mantenha
+uma seed inteira igual nos dois arquivos. A reconstrução das partições a partir
+da seed, usada no estudo retrospectivo de limiares, não é possível com `null`;
+nesse caso, é necessário preservar os índices das partições do treino original.
+
 **Limiar por chamada:** a probabilidade continua a mesma e a decisão é
 `fraud_probability >= threshold`. No treino, o valor da requisição é salvo no modelo,
 nos metadados e nas métricas. Na inferência e no teste, vale somente para aquela chamada;
@@ -242,6 +257,45 @@ nunca sobrescreve o modelo servido. O bundle é publicado por renomeação da pa
 quando estiver completo. Falhas removem arquivos temporários. O serviço permite um treino
 por processo; uma segunda solicitação simultânea recebe **409**. Não há fila persistente.
 O treino usa as divisões estratificadas já documentadas, sem usar o teste para ajuste.
+
+### Configurar e treinar duas versões de Random Forest
+
+Os arquivos [`configs/random_forest-v1.yaml`](configs/random_forest-v1.yaml) e
+[`configs/random_forest-v2.yaml`](configs/random_forest-v2.yaml) são pontos de partida
+editáveis: v1 usa 100 árvores e v2 usa 300. Ambos mantêm seed 2018 e as mesmas frações
+de treino, validação e teste. A comparação deve usar o mesmo CSV, sem alterações entre
+as execuções. Mais árvores não garantem desempenho melhor.
+
+Com a API local em execução e o dataset disponível, execute os treinos sequencialmente:
+
+```bash
+curl --fail-with-body http://localhost:8000/v1/train \
+  -H 'Content-Type: application/json' \
+  --data '{"model_type":"random_forest","configuration_artifact":"random_forest-v1.yaml","dataset":"creditcard.csv","threshold":0.9}'
+
+curl --fail-with-body http://localhost:8000/v1/train \
+  -H 'Content-Type: application/json' \
+  --data '{"model_type":"random_forest","configuration_artifact":"random_forest-v2.yaml","dataset":"creditcard.csv","threshold":0.9}'
+```
+
+Cada resposta informa `model_version` e `artifact_directory` próprios. Os nomes v1/v2
+identificam os experimentos; a versão efetiva do bundle é o identificador único gerado
+pela API. Cada diretório contém o modelo, metadados, configuração resolvida, métricas
+e importância das features. Treinar a v2 não sobrescreve a v1 nem promove o artefato.
+
+O limiar inicial 0.9 é provisório. A API usa o `threshold` da requisição, mesmo que o
+YAML contenha outro valor. Reavalie os limiares de cada novo artefato na validação;
+o valor 0.82 do estudo do modelo anterior não se aplica automaticamente ao retreino.
+Não use o teste reservado para escolher os parâmetros ou o limiar.
+
+O envio ao Azure Blob Storage ainda não está implementado. O destino previsto para
+cada bundle é um prefixo distinto, por exemplo
+`models/random_forest/<model_version>/`, preservando todos os arquivos do diretório.
+Conta, container, autenticação e upload serão configurados na etapa de integração;
+não adicione esses campos aos YAMLs de treino, pois o contrato atual não os aceita.
+Blob Storage armazena os arquivos; o registro e a governança em um model registry
+exigem integração adicional. O manifesto atual serve uma versão por tipo de modelo;
+dois artefatos podem ser gerados, mas isso não habilita servir ambos simultaneamente.
 
 ### Referenciar o artefato no Docker
 

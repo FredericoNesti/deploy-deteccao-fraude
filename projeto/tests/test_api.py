@@ -184,6 +184,29 @@ def test_explicit_training_threshold(api_environment):
         assert response.json()["test_metrics"]["threshold"] == 0.65
 
 
+def test_training_with_null_random_state(api_environment):
+    from pathlib import Path
+
+    config_path = api_environment.config_dir / "random_forest.yaml"
+    config = yaml.safe_load(config_path.read_text())
+    config["random_state"] = None
+    config_path.write_text(yaml.safe_dump(config))
+    with TestClient(create_app(api_environment)) as client:
+        response = client.post(
+            "/v1/train",
+            json={
+                "model_type": "random_forest",
+                "configuration_artifact": "random_forest.yaml",
+                "dataset": "train.csv",
+            },
+        )
+        assert response.status_code == 201, response.text
+    bundle = Path(response.json()["artifact_directory"])
+    assert yaml.safe_load((bundle / "configuration.yaml").read_text())["random_state"] is None
+    assert json.loads((bundle / "metrics.json").read_text())["config"]["random_state"] is None
+    assert joblib.load(bundle / "model.joblib").estimators[0].random_state is None
+
+
 def test_openapi_defines_routes_and_default_threshold(api_environment):
     with TestClient(create_app(api_environment)) as client:
         schema = client.get("/openapi.json").json()

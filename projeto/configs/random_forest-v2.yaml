@@ -1,0 +1,16 @@
+# Experimento v2: 300 árvores para comparar com o baseline v1.
+# Mais árvores podem aumentar tempo e tamanho; não garantem métricas melhores.
+# POST /v1/train gera uma versão única e um bundle separado a cada execução.
+model_type: random_forest
+random_state: 1234
+n_estimators: 5000
+n_jobs: 6
+
+# Preserve seed e frações da v1 para comparar nas mesmas partições.
+test_size: 0.2
+valid_size: 0.3
+
+# Limiar inicial, a reavaliar nesta versão após o treino.
+# O resultado 0.82 do estudo anterior não é transferido automaticamente.
+# Na API, envie threshold explicitamente; o campo do YAML não altera o padrão.
+threshold: 0.8
