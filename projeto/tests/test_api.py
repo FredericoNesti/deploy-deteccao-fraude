@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 import joblib
@@ -9,6 +10,31 @@ from fastapi.testclient import TestClient
 
 from fraud_detection.api.app import create_app
 from fraud_detection.config import FEATURES
+
+
+@pytest.mark.parametrize(
+    "payload,status",
+    [
+        ("payload.json", 200),
+        ("payload_fraude.json", 200),
+        ("payload_limiar.json", 200),
+        ("payload_sem_v1.json", 422),
+        ("payload_tipo_invalido.json", 422),
+        ("payload_json_quebrado.json", 422),
+    ],
+)
+def test_example_payloads(api_environment, trained, payload, status):
+    content = (Path(__file__).resolve().parents[1] / "examples" / payload).read_bytes()
+    with TestClient(create_app(api_environment)) as client:
+        response = client.post(
+            "/v1/predict", content=content, headers={"Content-Type": "application/json"}
+        )
+        assert response.status_code == status, response.text
+        if status == 200:
+            expected_threshold = json.loads(content).get("threshold", 0.9)
+            assert response.json()["threshold"] == expected_threshold
+        else:
+            assert response.json()["error"]["code"] == "validation_error"
 
 
 @pytest.fixture

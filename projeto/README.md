@@ -328,6 +328,21 @@ Os bundles da API incluem metadados; um `model.joblib` isolado do CLI não basta
 
 ### Inferência: `POST /v1/predict`
 
+Há [seis payloads e um script Bash em `examples/`](examples/README.md): três
+requisições válidas e três exemplos inválidos, com JSON quebrado, tipo incorreto
+ou feature ausente. A partir da raiz do repositório, use:
+
+```bash
+API_URL="https://<endereco-da-sua-api>"
+
+curl --fail-with-body "$API_URL/health/ready"
+
+curl --fail-with-body \
+  "$API_URL/v1/predict" \
+  -H "Content-Type: application/json" \
+  --data-binary @projeto/examples/payload.json
+```
+
 Exemplo estrutural com 30 features (valores ilustrativos, não uma transação real):
 
 ```bash
