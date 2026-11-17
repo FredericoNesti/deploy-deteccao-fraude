@@ -80,11 +80,15 @@ def test_train_bundle_and_known_inference(api_environment, trained, transactions
     metadata = json.loads((bundle / "metadata.json").read_text())
     assert metadata["threshold"] == 0.9
     assert metadata["features"] == FEATURES
-    assert {"model.joblib", "metadata.json", "configuration.yaml", "metrics.json"} <= set(
+    assert {metadata["model_file"], "metadata.json", "configuration.yaml", "metrics.json"} <= set(
         trained["files"]
     )
     frame = transactions.loc[[0], FEATURES]
-    expected = float(joblib.load(bundle / "model.joblib").predict_proba(frame)[0])
+    expected = float(
+        joblib.load(
+            bundle / json.loads((bundle / "metadata.json").read_text())["model_file"]
+        ).predict_proba(frame)[0]
+    )
     with TestClient(create_app(api_environment)) as client:
         assert client.get("/health/ready").status_code == 200
         assert (
@@ -187,7 +191,10 @@ def test_configuration_and_path_errors(api_environment, trained):
 def test_corrupt_artifact_is_not_loaded(api_environment, trained):
     from pathlib import Path
 
-    (Path(trained["artifact_directory"]) / "model.joblib").write_bytes(b"corrupt")
+    (
+        Path(trained["artifact_directory"])
+        / next(name for name in trained["files"] if name.endswith(".joblib"))
+    ).write_bytes(b"corrupt")
     with patch("fraud_detection.api.service.joblib.load") as load:
         with TestClient(create_app(api_environment)) as client:
             assert client.get("/health/live").status_code == 200
@@ -230,7 +237,52 @@ def test_training_with_null_random_state(api_environment):
     bundle = Path(response.json()["artifact_directory"])
     assert yaml.safe_load((bundle / "configuration.yaml").read_text())["random_state"] is None
     assert json.loads((bundle / "metrics.json").read_text())["config"]["random_state"] is None
-    assert joblib.load(bundle / "model.joblib").estimators[0].random_state is None
+    assert (
+        joblib.load(bundle / json.loads((bundle / "metadata.json").read_text())["model_file"])
+        .estimators[0]
+        .random_state
+        is None
+    )
+
+
+def test_unique_model_filenames_include_configuration(api_environment):
+    config_path = api_environment.config_dir / "random_forest.yaml"
+    config = yaml.safe_load(config_path.read_text())
+    config["random_state"] = None
+    config_path.write_text(yaml.safe_dump(config))
+    names = []
+    with TestClient(create_app(api_environment)) as client:
+        for _ in range(2):
+            response = client.post(
+                "/v1/train",
+                json={
+                    "model_type": "random_forest",
+                    "configuration_artifact": "random_forest.yaml",
+                    "dataset": "train.csv",
+                    "threshold": 0.65,
+                },
+            )
+            assert response.status_code == 201, response.text
+            result = response.json()
+            bundle = Path(result["artifact_directory"])
+            metadata = json.loads((bundle / "metadata.json").read_text())
+            name = metadata["model_file"]
+            assert name == f"random_forest-n5-seednull-t0p65-{result['model_version']}.joblib"
+            assert name in result["files"] and (bundle / name).is_file()
+            assert not (bundle / "model.joblib").exists()
+            names.append(name)
+    assert len(set(names)) == 2
+
+
+def test_legacy_bundle_without_model_filename(api_environment, trained):
+    bundle = Path(trained["artifact_directory"])
+    path = bundle / "metadata.json"
+    metadata = json.loads(path.read_text())
+    (bundle / metadata.pop("model_file")).rename(bundle / "model.joblib")
+    path.write_text(json.dumps(metadata))
+    with TestClient(create_app(api_environment)) as client:
+        assert client.get("/health/ready").status_code == 200
+        assert client.get("/v1/models/random_forest").json()["model_file"] == "model.joblib"
 
 
 def test_openapi_defines_routes_and_default_threshold(api_environment):

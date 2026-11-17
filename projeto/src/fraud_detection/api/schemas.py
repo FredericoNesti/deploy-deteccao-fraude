@@ -113,6 +113,7 @@ class ModelMetadata(Contract):
     features: list[str]
     threshold: float = Field(gt=0, lt=1)
     configuration_sha256: str
+    model_file: FileName = "model.joblib"
     model_sha256: str
     metrics: Metrics
     library_versions: dict[str, str]

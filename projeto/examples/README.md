@@ -53,3 +53,43 @@ bash projeto/examples/predict.sh payload_json_quebrado.json
 O script consulta readiness antes da predição e para se o modelo estiver indisponível.
 `--fail-with-body` preserva o corpo do erro e faz curl retornar código de saída 22
 para respostas HTTP 4xx/5xx; nos exemplos inválidos, isso é esperado.
+
+## Treinar com os dois YAMLs
+
+Com as dependências do projeto instaladas, a API iniciada e o CSV disponível no
+`DATA_DIR` do servidor, execute:
+
+```bash
+# A partir da raiz do repositório; usa a API local por padrão.
+bash projeto/examples/train_models.sh
+
+# Ou informe o endereço de uma API que permita treinamento:
+API_URL="https://<endereco-da-sua-api>" bash projeto/examples/train_models.sh
+```
+
+O script lê `configs/random_forest-v1.yaml` e `configs/random_forest-v2.yaml`,
+valida ambos e usa o limiar de cada arquivo no JSON enviado à API. Os demais parâmetros
+são lidos pela API dos YAMLs no servidor: mantenha as cópias locais e remotas iguais.
+No Compose local, `configs/` já está montado no container. A API pode começar sem modelo;
+o script consulta `/health/live`, sem exigir readiness.
+
+Os treinos são sequenciais. Cada bundle recebe uma versão e um nome único de modelo,
+por exemplo `random_forest-n500-seed1234-t0p5-<versao>.joblib`.
+Número de árvores, seed e limiar aparecem no nome; `metadata.json` registra o nome
+exato em `model_file`. Com seed nula, o nome inclui `seednull`.
+
+Os JSONs de requisição e resposta ficam em uma pasta nova dentro de
+`reports/training_requests/`, sem sobrescrever execuções anteriores. Os arquivos
+joblib e os bundles completos ficam no servidor da API; o script imprime seus caminhos.
+Não há download do bundle para o cliente, promoção ou upload para Azure neste script.
+Em caso de erro, ele para e preserva a resposta; não repete POST automaticamente.
+
+Opções de ambiente:
+
+| Variável | Padrão / finalidade |
+| --- | --- |
+| `API_URL` | `http://127.0.0.1:8000` |
+| `DATASET` | `creditcard.csv`, nome do CSV no `DATA_DIR` do servidor |
+| `TRAINING_CONFIG_DIR` | Pasta `configs/` local; precisa corresponder aos YAMLs do servidor |
+| `TRAINING_RESULTS_DIR` | Pasta local `reports/training_requests/` |
+| `PYTHON_BIN` | Python da `.venv` do projeto, se existir; caso contrário `python3` |

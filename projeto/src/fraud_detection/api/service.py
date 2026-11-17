@@ -90,7 +90,7 @@ class ArtifactRegistry:
                 if not path.is_absolute():
                     path = self.manifest_path.parent / path
                 metadata = ModelMetadata.model_validate_json((path / "metadata.json").read_text())
-                model_file = path / "model.joblib"
+                model_file = path / metadata.model_file
                 if metadata.model_type != model_type or metadata.features != FEATURES:
                     raise ValueError("Tipo de modelo ou contrato de features incompatível.")
                 if file_hash(model_file) != metadata.model_sha256:
@@ -169,6 +169,14 @@ class FraudService:
                     data_path=data_path, output_dir=staging, models=(request.model_type,), **options
                 )
                 report = FraudTrainingPipeline(training).run()
+                seed = "null" if config.random_state is None else str(config.random_state)
+                threshold = str(config.threshold).replace(".", "p")
+                model_filename = (
+                    f"{request.model_type}-n{config.n_estimators}-seed{seed}"
+                    f"-t{threshold}-{version}.joblib"
+                )
+                model_file = staging / model_filename
+                (staging / "model.joblib").rename(model_file)
                 (staging / "configuration.yaml").write_text(yaml.safe_dump(config.model_dump()))
                 metadata = ModelMetadata(
                     model_type=request.model_type,
@@ -177,7 +185,8 @@ class FraudService:
                     features=FEATURES,
                     threshold=config.threshold,
                     configuration_sha256=configuration_hash(config),
-                    model_sha256=file_hash(staging / "model.joblib"),
+                    model_file=model_filename,
+                    model_sha256=file_hash(model_file),
                     metrics=report["test"],
                     library_versions=report["versions"],
                 )

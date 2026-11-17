@@ -246,9 +246,12 @@ Retorna **201** após terminar o treinamento síncrono. A resposta inclui `model
 diretório retornado: `/outputs/training/random_forest/<versao>`. No host, ele corresponde a
 `artifacts/training/random_forest/<versao>/` e contém:
 
-- `model.joblib`: estimador/ensemble treinado, features e limiar.
+- `<tipo>-n<arvores>-seed<seed>-t<limiar>-<versao>.joblib`: modelo, features e limiar.
+  Exemplo: `random_forest-n500-seed1234-t0p5-20261116T120000Z-a1b2c3d4e5f6.joblib`.
+  `t0p5` significa limiar 0.5; seed nula aparece como `seednull`.
 - `metadata.json`: formato do bundle, versão única, instante UTC, tipo, features, limiar,
-  métricas do teste reservado, versões das bibliotecas e SHA-256 do modelo/configuração.
+  métricas do teste reservado, versões das bibliotecas, nome do arquivo em `model_file`
+  e SHA-256 do modelo/configuração.
 - `configuration.yaml`: configuração resolvida e limiar usado no treino.
 - `metrics.json` e `<tipo>_feature_importance.csv`: resultados completos do experimento.
 
@@ -261,21 +264,19 @@ O treino usa as divisões estratificadas já documentadas, sem usar o teste para
 ### Configurar e treinar duas versões de Random Forest
 
 Os arquivos [`configs/random_forest-v1.yaml`](configs/random_forest-v1.yaml) e
-[`configs/random_forest-v2.yaml`](configs/random_forest-v2.yaml) são pontos de partida
-editáveis: v1 usa 100 árvores e v2 usa 300. Ambos mantêm seed 2018 e as mesmas frações
-de treino, validação e teste. A comparação deve usar o mesmo CSV, sem alterações entre
-as execuções. Mais árvores não garantem desempenho melhor.
+[`configs/random_forest-v2.yaml`](configs/random_forest-v2.yaml) são configurações
+editáveis. O script usa os valores atuais de cada arquivo, incluindo o limiar.
+Para comparar nas mesmas partições, mantenha a mesma seed inteira e as mesmas frações
+nos dois YAMLs. Use o mesmo CSV, sem alterações entre as execuções.
+Mais árvores não garantem desempenho melhor.
 
-Com a API local em execução e o dataset disponível, execute os treinos sequencialmente:
+Com a API em execução e o dataset disponível, execute a partir da raiz do repositório:
 
 ```bash
-curl --fail-with-body http://localhost:8000/v1/train \
-  -H 'Content-Type: application/json' \
-  --data '{"model_type":"random_forest","configuration_artifact":"random_forest-v1.yaml","dataset":"creditcard.csv","threshold":0.9}'
+bash projeto/examples/train_models.sh
 
-curl --fail-with-body http://localhost:8000/v1/train \
-  -H 'Content-Type: application/json' \
-  --data '{"model_type":"random_forest","configuration_artifact":"random_forest-v2.yaml","dataset":"creditcard.csv","threshold":0.9}'
+# Para outro endereço:
+API_URL="https://<endereco-da-sua-api>" bash projeto/examples/train_models.sh
 ```
 
 Cada resposta informa `model_version` e `artifact_directory` próprios. Os nomes v1/v2
@@ -283,8 +284,14 @@ identificam os experimentos; a versão efetiva do bundle é o identificador úni
 pela API. Cada diretório contém o modelo, metadados, configuração resolvida, métricas
 e importância das features. Treinar a v2 não sobrescreve a v1 nem promove o artefato.
 
-O limiar inicial 0.9 é provisório. A API usa o `threshold` da requisição, mesmo que o
-YAML contenha outro valor. Reavalie os limiares de cada novo artefato na validação;
+O script valida ambos os YAMLs antes de treinar, copia o `threshold` de cada um para a
+requisição, consulta liveness e envia os dois treinos sequencialmente. Readiness não
+é pré-requisito para treinar. Requests e respostas são salvos em um diretório único
+em `reports/training_requests/`; os bundles ficam no servidor da API, no caminho
+informado pela resposta. Em caso de falha, o script para, preservando o erro.
+Ele não executa upload para Azure nem promove modelos.
+
+Reavalie os limiares de cada novo artefato na validação;
 o valor 0.82 do estudo do modelo anterior não se aplica automaticamente ao retreino.
 Não use o teste reservado para escolher os parâmetros ou o limiar.
 
@@ -324,6 +331,9 @@ Os modelos são carregados uma vez na inicialização. O serviço confere checks
 de features e consistência dos metadados antes de servir. Artefato ausente ou corrompido
 mantém liveness, mas impede readiness. Use apenas bundles confiáveis: SHA-256 detecta
 alteração acidental, não substitui assinatura e não torna joblib seguro para conteúdo não confiável.
+O nome do arquivo é lido de `metadata.json`, campo `model_file`. Bundles antigos sem
+esse campo continuam compatíveis, usando `model.joblib`. Os nomes únicos se aplicam
+aos bundles produzidos por `/v1/train`; o comando CLI `fraude train` mantém seu formato.
 Os bundles da API incluem metadados; um `model.joblib` isolado do CLI não basta para serving.
 
 ### Inferência: `POST /v1/predict`

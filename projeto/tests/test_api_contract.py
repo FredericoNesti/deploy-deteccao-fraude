@@ -82,7 +82,8 @@ def test_complete_lifecycle_with_real_fraud_and_non_fraud(api_environment):
     api_environment.manifest_path.write_text(
         yaml.safe_dump({"models": {"random_forest": str(bundle)}})
     )
-    model = joblib.load(bundle / "model.joblib")
+    metadata_file = json.loads((bundle / "metadata.json").read_text())
+    model = joblib.load(bundle / metadata_file["model_file"])
     examples = pd.read_csv(FIXTURES / "creditcard_examples.csv")
     with TestClient(create_app(api_environment)) as client:
         assert assert_contract(client.get("/health/ready"), 200, HealthResponse) == {
