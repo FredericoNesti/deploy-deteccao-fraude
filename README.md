@@ -4,6 +4,10 @@ O código de detecção de fraude está em [`projeto/`](projeto/README.md), incl
 download do dataset do Kaggle, análise exploratória, treinamento orientado a objetos
 e inferência. Consulte o README do projeto para instalação e execução.
 
+Para treinar um YAML por vez sem iniciar a API, siga
+[Treinamento offline](projeto/README.md#treinamento-offline), com os comandos para
+ativar a `.venv`, executar os treinos e localizar os artefatos versionados.
+
 ## Testes automáticos a cada push
 
 O [workflow de CI](.github/workflows/tests.yml) executa Ruff e toda a suíte em Python

@@ -81,6 +81,69 @@ O treino gera em `artifacts/`:
 das linhas de entrada. Carregue arquivos joblib apenas de fontes confiáveis e use o mesmo
 ambiente de dependências do treinamento para inferência.
 
+## Treinamento offline
+
+O treinamento por YAML roda localmente, chamando `FraudService.train()` diretamente.
+Não é necessário iniciar a API ou o Docker. Com as dependências instaladas e o CSV
+em `data/raw/creditcard.csv`, a execução não precisa acessar a internet.
+Se ainda não preparou o ambiente e os dados, siga antes [Instalação](#instalação)
+e [Baixar os dados](#baixar-os-dados); essas etapas podem exigir conexão.
+
+Partindo da raiz do repositório `deploy-deteccao-fraude`, entre no projeto e ative
+o ambiente virtual em Bash/Linux:
+
+```bash
+cd projeto
+source .venv/bin/activate
+```
+
+Se você já estiver dentro de `projeto/`, execute apenas `source .venv/bin/activate`.
+A ativação precisa ser repetida ao abrir outro terminal.
+
+Edite os parâmetros nos YAMLs e treine uma versão por vez:
+
+```bash
+# Primeira configuração
+fraude train --config configs/random_forest-v1.yaml
+
+# Execute a segunda quando quiser, após concluir a primeira
+fraude train --config configs/random_forest-v2.yaml
+```
+
+Cada execução usa os hiperparâmetros e o `threshold` do YAML selecionado. `random_state`
+aceita inteiro ou `null`. Para informar outro CSV ou diretório de saída:
+
+```bash
+fraude train --config configs/random_forest-v1.yaml \
+  --data-path data/raw/creditcard.csv \
+  --output-dir artifacts/training
+```
+
+Também é possível executar sem ativar o ambiente, ainda dentro de `projeto/`:
+
+```bash
+.venv/bin/python -m fraud_detection train --config configs/random_forest-v1.yaml
+```
+
+Os bundles ficam em `artifacts/training/random_forest/<versao-unica>/`. O terminal
+informa a versão, o diretório e o nome do arquivo. Cada bundle inclui:
+
+- `<tipo>-n<arvores>-seed<seed>-t<limiar>-<versao>.joblib`: modelo treinado com nome único.
+- `metadata.json`: nome do joblib em `model_file`, versão, features, limiar e checksums.
+- `configuration.yaml`: configuração efetivamente utilizada.
+- `metrics.json` e `random_forest_feature_importance.csv`: resultados do experimento.
+
+Por exemplo, `random_forest-n500-seed1234-t0p5-<versao>.joblib` indica 500 árvores,
+seed 1234 e limiar 0.5. Uma seed nula aparece como `seednull`. Executar novamente
+gera outro bundle, preservando os anteriores. O treino offline não faz upload para
+Azure nem altera o modelo servido pela API.
+
+Para sair do ambiente virtual ao terminar:
+
+```bash
+deactivate
+```
+
 ## Organização
 
 ```text
