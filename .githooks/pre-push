@@ -17,8 +17,11 @@ while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
   if [[ "$REMOTE_REF" != refs/heads/main || "$LOCAL_SHA" =~ ^0+$ ]]; then
     continue
   fi
-  ACCOUNT_URL="${MODEL_STORAGE_ACCOUNT_URL:-$(git config --get fraud.storageAccountUrl || true)}"
-  CONTAINER="${MODEL_STORAGE_CONTAINER:-$(git config --get fraud.storageContainer || true)}"
+  # A configuração deste clone prevalece sobre variáveis antigas do terminal.
+  ACCOUNT_URL="$(git config --local --get fraud.storageAccountUrl || true)"
+  ACCOUNT_URL="${ACCOUNT_URL:-${MODEL_STORAGE_ACCOUNT_URL:-}}"
+  CONTAINER="$(git config --local --get fraud.storageContainer || true)"
+  CONTAINER="${CONTAINER:-${MODEL_STORAGE_CONTAINER:-models}}"
   if [[ -z "$ACCOUNT_URL" ]]; then
     printf 'Configure fraud.storageAccountUrl antes do push; veja docs/AZURE_DEPLOY.md.\n' >&2
     exit 1

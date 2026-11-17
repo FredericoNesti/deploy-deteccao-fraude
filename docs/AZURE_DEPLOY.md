@@ -164,8 +164,12 @@ git config --local fraud.azureCliBin "/caminho/persistente/azure-cli/bin"
 git config --local fraud.azureConfigDir "/caminho/do/cache/azure"
 ```
 
-Por padrão o hook usa `projeto/.venv/bin/python`. É possível sobrescrever `PYTHON_BIN`,
-`MODEL_STORAGE_ACCOUNT_URL` e `MODEL_STORAGE_CONTAINER` pelo ambiente. A instalação
+Por padrão o hook usa `projeto/.venv/bin/python`, que pode ser sobrescrito por
+`PYTHON_BIN`. Para o Storage, `fraud.storageAccountUrl` e `fraud.storageContainer`
+na configuração local do Git têm prioridade; `MODEL_STORAGE_ACCOUNT_URL` e
+`MODEL_STORAGE_CONTAINER` são usados quando a configuração local não existe.
+Assim, variáveis antigas do terminal não substituem o destino configurado no clone.
+A instalação
 isolada em `/tmp` usada durante a configuração precisa ser substituída por uma
 instalação persistente caso esse diretório seja removido/reiniciado. A autenticação
 Azure precisa continuar válida; se expirar, faça login novamente antes do push.

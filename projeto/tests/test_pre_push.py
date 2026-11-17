@@ -10,7 +10,7 @@ HOOK = Path(__file__).resolve().parents[2] / ".githooks/pre-push"
 
 
 @pytest.mark.parametrize(
-    "mode", ["success", "upload_failure", "binary_tracked", "feature", "delete"]
+    "mode", ["success", "local_config", "upload_failure", "binary_tracked", "feature", "delete"]
 )
 def test_pre_push_blocks_git_when_upload_or_model_policy_fails(tmp_path, mode):
     def git(*args):
@@ -35,6 +35,9 @@ def test_pre_push_blocks_git_when_upload_or_model_policy_fails(tmp_path, mode):
         "test",
     )
     commit = git("rev-parse", "HEAD")
+    if mode == "local_config":
+        git("config", "--local", "fraud.storageAccountUrl", "https://local.blob.core.windows.net")
+        git("config", "--local", "fraud.storageContainer", "local-models")
     fake_python = tmp_path / "python"
     log = tmp_path / "sync.json"
     fake_python.write_text(
@@ -64,7 +67,11 @@ sys.exit(7 if os.environ["SYNC_MODE"] == "upload_failure" else 0)
         env={
             **os.environ,
             "PYTHON_BIN": str(fake_python),
-            "MODEL_STORAGE_ACCOUNT_URL": "https://example.blob.core.windows.net",
+            "MODEL_STORAGE_ACCOUNT_URL": (
+                "https\\://<conta-storage>.blob.core.windows.net"
+                if mode == "local_config"
+                else "https://example.blob.core.windows.net"
+            ),
             "MODEL_STORAGE_CONTAINER": "models",
             "SYNC_LOG": str(log),
             "SYNC_MODE": mode,
@@ -82,3 +89,11 @@ sys.exit(7 if os.environ["SYNC_MODE"] == "upload_failure" else 0)
         arguments = json.loads(log.read_text())
         assert arguments[:4] == ["-m", "fraud_detection", "models", "sync"]
         assert arguments[arguments.index("--commit") + 1] == commit
+        assert arguments[arguments.index("--account-url") + 1] == (
+            "https://local.blob.core.windows.net"
+            if mode == "local_config"
+            else "https://example.blob.core.windows.net"
+        )
+        assert arguments[arguments.index("--container") + 1] == (
+            "local-models" if mode == "local_config" else "models"
+        )
