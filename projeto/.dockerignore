@@ -15,3 +15,8 @@ tests
 kaggle.json
 access_token
 .kaggle
+**/*.joblib
+**/*.pkl
+**/*.pickle
+**/*.onnx
+**/*.cbm

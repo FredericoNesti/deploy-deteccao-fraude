@@ -267,6 +267,7 @@ def test_documented_routes_and_http_errors(api_environment):
             "/health/live": ("get", "HealthResponse", "200"),
             "/health/ready": ("get", "HealthResponse", "200"),
             "/v1/models/{model_type}": ("get", "ModelMetadata", "200"),
+            "/v1/models": ("get", "ModelListResponse", "200"),
             "/v1/train": ("post", "TrainResponse", "201"),
             "/v1/predict": ("post", "PredictionResponse", "200"),
             "/v1/test": ("post", "TestResponse", "200"),
@@ -280,11 +281,13 @@ def test_documented_routes_and_http_errors(api_environment):
         for model in ("TrainRequest", "PredictRequest", "TestRequest"):
             contract = schema["components"]["schemas"][model]
             assert contract["additionalProperties"] is False
-            assert set(contract["properties"]["model_type"]["enum"]) == set(MODEL_NAMES)
+            field = contract["properties"]["model_type"]
+            choices = next(item["enum"] for item in field.get("anyOf", [field]) if "enum" in item)
+            assert set(choices) == set(MODEL_NAMES)
             assert contract["properties"]["threshold"]["default"] == 0.9
         transaction = schema["components"]["schemas"]["Transaction"]
         assert set(transaction["required"]) == set(FEATURES)
         assert transaction["additionalProperties"] is False
         for response, status in [(client.get("/unknown"), 404), (client.get("/v1/train"), 405)]:
             assert assert_contract(response, status, ErrorResponse)["error"]["code"] == "http_error"
-        assert_contract(client.get("/v1/models/unknown"), 422, ErrorResponse)
+        assert_contract(client.get("/v1/models/unknown"), 404, ErrorResponse)

@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
     && groupadd --gid 10001 app && useradd --uid 10001 --gid app --create-home app
 COPY pyproject.toml ./
 COPY src ./src
-RUN pip install --no-cache-dir '.[boosting]'
+RUN pip install --no-cache-dir '.[boosting,azure]'
 COPY configs ./configs
 RUN mkdir -p /data /models /outputs/training && chown -R app:app /outputs
 USER app

@@ -237,3 +237,13 @@ kaggle.json
 access_token
 .kaggle/
 !.env.example
+
+# Artefatos treinados nunca devem ser versionados, inclusive fora de artifacts/.
+*.joblib
+*.pkl
+*.pickle
+*.onnx
+*.cbm
+
+# Estado local do onboarding Azure; não versionar dados de sessão/autenticação.
+.copilot-azure/

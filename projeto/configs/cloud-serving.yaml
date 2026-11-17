@@ -1,0 +1,4 @@
+# Somente referências e SHA-256: nenhum modelo binário é guardado no GitHub.
+# Preenchido por: fraude models upload --bundle <pasta> --name rf-v1
+# O comando valida e publica o bundle no Storage antes de atualizar este manifesto.
+models: {}

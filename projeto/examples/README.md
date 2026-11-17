@@ -1,5 +1,19 @@
 # Exemplos de chamadas da API
 
+Para o deploy Azure, use `payload_storage.json`, que seleciona o alias `rf-v1`
+sem exigir YAML de configuração na requisição. Troque `model_name` para `rf-v2`
+se esse alias estiver no manifesto. O threshold de exemplo é 0.5.
+
+```bash
+API_URL="https://<fqdn-do-container-app>"
+curl --fail-with-body "$API_URL/v1/models"
+curl --fail-with-body "$API_URL/v1/predict" \
+  -H 'Content-Type: application/json' \
+  --data-binary @projeto/examples/payload_storage.json
+```
+
+[Publicação dos modelos e configuração Azure](../../docs/AZURE_DEPLOY.md).
+
 Os seis arquivos abaixo podem ser enviados a `POST /v1/predict`. Os três válidos
 usam features reais dos CSVs versionados em `tests/fixtures/`, sem enviar `Class`.
 Os nomes indicam o rótulo de origem; a decisão retornada depende do modelo e do limiar.

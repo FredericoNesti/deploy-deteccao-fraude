@@ -4,7 +4,8 @@ Implementação orientada a objetos do notebook
 [Credit Card Fraud Detection Predictive Models, de Gabriel Preda](https://www.kaggle.com/code/gpreda/credit-card-fraud-detection-predictive-models),
 versão 34 consultada em 15/11/2026. Usa o dataset
 [Credit Card Fraud Detection, do Machine Learning Group da ULB](https://www.kaggle.com/datasets/mlg-ulb/creditcardfraud).
-Esta etapa prepara código, treinamento e inferência para um futuro deploy; não provisiona serviços.
+Inclui treinamento local, API e workflow de deploy Azure. A publicação real exige
+assinatura e recursos configurados conforme o [guia Azure](../docs/AZURE_DEPLOY.md).
 
 ## Instalação
 
@@ -216,8 +217,9 @@ inferência e EDA. Testes dos modelos opcionais são pulados quando o extra `boo
 
 A API adiciona treino explícito, inferência e avaliação de um modelo já treinado. Não treina
 ao iniciar e não promove automaticamente um modelo recém-treinado. Esta entrega contém
-a API, imagem Docker, Compose, configurações YAML locais e CI de testes; cloud, deploy
-automático e promoção serão organizados na próxima etapa. Não há URL pública nesta etapa.
+a API, imagem Docker, Compose e CI/CD Azure. O workflow na `main` publica imagem e
+release dos modelos e implanta no Container Apps, após a configuração inicial descrita
+no [guia Azure](../docs/AZURE_DEPLOY.md). Não há uma URL pública criada nesta sessão.
 
 Execute na pasta `projeto/`:
 
@@ -250,8 +252,9 @@ As três chamadas principais recebem JSON com:
 
 | Parâmetro | Regra |
 | --- | --- |
-| `model_type` | Obrigatório: `random_forest`, `adaboost`, `catboost`, `xgboost`, `lightgbm` ou `lightgbm_cv` |
-| `configuration_artifact` | Obrigatório: nome de um arquivo YAML dentro de `CONFIG_DIR`, por exemplo `random_forest.yaml` |
+| `model_name` | Predição/avaliação: alias aprovado no manifesto, por exemplo `rf-v1` ou `rf-v2`; permite selecionar duas versões do mesmo algoritmo |
+| `model_type` | Obrigatório no treino e no modo legado sem `model_name`: `random_forest`, `adaboost`, `catboost`, `xgboost`, `lightgbm` ou `lightgbm_cv` |
+| `configuration_artifact` | Obrigatório no treino e no modo legado sem `model_name`: YAML dentro de `CONFIG_DIR`; pode ser omitido ao selecionar um alias |
 | `threshold` | Opcional: número finito estritamente entre 0 e 1; **padrão 0.9** |
 | `dataset` | Treino: CSV rotulado em `DATA_DIR`, padrão `creditcard.csv`. Teste: CSV rotulado obrigatório |
 | `transaction` | Apenas inferência: objeto com exatamente `Time`, `V1` até `V28` e `Amount` |
@@ -260,6 +263,9 @@ Os nomes dos arquivos não aceitam subdiretórios ou travessia com `../`. Os cam
 do modelo de inferência não são recebidos do cliente: são definidos no manifesto do Docker.
 Os arquivos de configuração são artefatos declarativos montados pelo operador, não uploads.
 O tipo informado deve coincidir com `model_type` no YAML.
+Com `model_name`, o servidor usa o bundle aprovado para esse alias. O cliente não
+informa URL Blob nem caminho livre de joblib. Se informar também tipo/configuração,
+eles devem ser compatíveis com o modelo selecionado.
 
 Há um YAML inicial para cada algoritmo em `configs/`. Campos aceitos: `model_type`,
 `random_state`, `test_size`, `valid_size`, `n_estimators`, `max_rounds`, `early_stopping`,
@@ -357,14 +363,14 @@ Reavalie os limiares de cada novo artefato na validação;
 o valor 0.82 do estudo do modelo anterior não se aplica automaticamente ao retreino.
 Não use o teste reservado para escolher os parâmetros ou o limiar.
 
-O envio ao Azure Blob Storage ainda não está implementado. O destino previsto para
-cada bundle é um prefixo distinto, por exemplo
-`models/random_forest/<model_version>/`, preservando todos os arquivos do diretório.
-Conta, container, autenticação e upload serão configurados na etapa de integração;
-não adicione esses campos aos YAMLs de treino, pois o contrato atual não os aceita.
-Blob Storage armazena os arquivos; o registro e a governança em um model registry
-exigem integração adicional. O manifesto atual serve uma versão por tipo de modelo;
-dois artefatos podem ser gerados, mas isso não habilita servir ambos simultaneamente.
+Para publicar os bundles no Blob Storage, instale `.[azure]`, autentique com Azure CLI
+e execute `fraude models upload --bundle <pasta-do-bundle> --name rf-v1`; repita com
+`rf-v2`. Informe `MODEL_STORAGE_ACCOUNT_URL` e `MODEL_STORAGE_CONTAINER` no ambiente.
+O comando envia os arquivos e atualiza `configs/cloud-serving.yaml` com referências
+e hashes. Somente esse manifesto e o código vão para o GitHub.
+O pipeline publica um snapshot por commit antes do deploy; a API pode carregar e
+servir simultaneamente todos os aliases aprovados. Veja [o guia completo](../docs/AZURE_DEPLOY.md).
+Não adicione campos de Storage aos YAMLs de treino: eles têm contrato próprio.
 
 ### Referenciar o artefato no Docker
 
@@ -474,7 +480,8 @@ efetivo e matriz de confusão na ordem `[0, 1]`. As duas primeiras métricas nã
 | `GET /health` | Alias de liveness; 200 com `status: alive` |
 | `GET /health/live` | 200 enquanto a API responde, independentemente do modelo |
 | `GET /health/ready` | 200 com `status: ready` se todos os modelos do manifesto estiverem carregados; caso contrário 503 com `status: not_ready` |
-| `GET /v1/models/{model_type}` | Metadados do modelo em memória; 503 se indisponível |
+| `GET /v1/models` | Lista dos modelos carregados, com aliases e metadados |
+| `GET /v1/models/{model_type}` | Metadados por tipo legado ou alias (`rf-v1`); 404 para alias desconhecido e 503 se indisponível |
 
 Readiness inclui `loaded_models`, com os tipos carregados. O `HEALTHCHECK` do Docker e do
 Compose consulta liveness a cada 30 segundos, com timeout de 5 segundos, carência inicial
@@ -498,6 +505,7 @@ Erros de negócio, validação e HTTP usam o mesmo envelope:
 
 | Status | Situação |
 | --- | --- |
+| 403 | Treino ou avaliação HTTP desabilitados no ambiente público |
 | 404 | Arquivo/configuração/dataset inexistente ou rota desconhecida |
 | 409 | Tipo incompatível, configuração diferente da do artefato ou treino ocupado |
 | 422 | JSON/feature/limiar/configuração/dataset inválido |
@@ -515,6 +523,11 @@ A resposta 503 de **readiness** usa o contrato de health, não o envelope de err
 | `DATA_DIR` | `/data`: datasets para treino e teste |
 | `TRAINING_OUTPUT_DIR` | `/outputs/training`: bundles gerados |
 | `MODEL_MANIFEST` | `/app/configs/serving.yaml`: mapa de tipos para diretórios de bundles |
+| `MODEL_STORAGE_ACCOUNT_URL`, `MODEL_STORAGE_CONTAINER` | Conta HTTPS e container Blob privado |
+| `MODEL_MANIFEST_BLOB`, `MODEL_MANIFEST_SHA256` | Manifesto de release remoto e hash aprovado no deploy |
+| `MODEL_CACHE_DIR` | Cache gravável dos bundles, padrão `/tmp/fraud-models` |
+| `AZURE_AUTH_MODE`, `AZURE_CLIENT_ID` | `managed_identity` e identidade do runtime na Azure; `default` no cliente local/CI |
+| `ENABLE_TRAINING_API`, `ENABLE_EVALUATION_API` | Padrão local `true`; deploy público configura ambos como `false` |
 
 O Compose define os quatro caminhos internos explicitamente; para alterá-los, ajuste
 também os volumes no YAML. Fora do Docker, a aplicação lê essas variáveis do ambiente;
@@ -523,7 +536,9 @@ não carrega `.env` automaticamente. O Compose lê `.env` para interpolar porta,
 A API desta etapa não implementa autenticação. Antes de publicar, proteger os endpoints
 via gateway/OIDC, separar autorização de treino e inferência, limitar requisições e
 mover treinos longos para workers/jobs. Hoje o treino é síncrono, com um worker Uvicorn,
-e pode competir por CPU/memória com inferência. Não há hot reload dos artefatos nem deploy automático.
+e pode competir por CPU/memória com inferência. O deploy público desabilita treino e
+avaliação HTTP, preservando o treino offline. Não há hot reload; o novo manifesto
+é carregado na inicialização da revisão implantada pelo workflow.
 
 ### Testes da API
 
@@ -553,8 +568,8 @@ dos materiais originais antes de redistribuí-los. A licença do repositório pe
 
 O workflow [`tests.yml`](../.github/workflows/tests.yml), na raiz do repositório,
 executa a cada **push em qualquer branch**, em **pull requests** e manualmente pela
-aba **Actions → Testes e contrato da API → Run workflow**. Cada execução usa runners
-Ubuntu com Python **3.11 e 3.12**, instala `.[boosting,dev]`, verifica o código com Ruff
+aba **Actions → Testes e deploy Azure → Run workflow**. Cada execução usa runners
+Ubuntu com Python **3.11 e 3.12**, instala `.[boosting,dev,azure]`, verifica o código com Ruff
 e executa toda a suíte pytest, incluindo os seis algoritmos disponíveis.
 Uma falha de estilo ou teste deixa o check do commit vermelho. O relatório JUnit fica
 nos artefatos `testes-python-3.11` e `testes-python-3.12` de cada execução.
@@ -611,3 +626,8 @@ python -m pytest -q tests/test_api_contract.py
 O workflow passa a rodar quando estas alterações forem commitadas e enviadas ao
 repositório GitHub `deploy-deteccao-fraude`. O disparo ocorre após o push; para impedir
 merge com falhas, configure o check como obrigatório na proteção da branch no GitHub.
+
+Na `main`, o job de deploy depende do sucesso de toda a matriz de testes. Ele exige
+variáveis Azure e modelos previamente publicados pelo comando local, faz build e
+upload da imagem por commit, publica a release no Storage e implanta a aplicação.
+O smoke test verifica commit, versões e inferência. [Configuração, curl e rollback](../docs/AZURE_DEPLOY.md).

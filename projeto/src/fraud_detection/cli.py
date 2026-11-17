@@ -1,5 +1,6 @@
 import argparse
 import logging
+import os
 from pathlib import Path
 
 from fraud_detection.config import MODEL_NAMES, PROJECT_ROOT, TrainingConfig
@@ -39,6 +40,38 @@ def build_parser() -> argparse.ArgumentParser:
     predict.add_argument(
         "--output", type=Path, default=PROJECT_ROOT / "reports" / "predictions.csv"
     )
+
+    models = commands.add_parser("models", help="Publicar bundles e releases no Azure Blob Storage")
+    actions = models.add_subparsers(dest="models_command", required=True)
+    upload = actions.add_parser(
+        "upload", help="Enviar bundle local e atualizar manifesto de referências"
+    )
+    upload.add_argument("--bundle", type=Path, required=True)
+    upload.add_argument(
+        "--name", required=True, help="Alias usado em model_name, por exemplo rf-v1"
+    )
+    upload.add_argument(
+        "--manifest", type=Path, default=PROJECT_ROOT / "configs/cloud-serving.yaml"
+    )
+    release = actions.add_parser(
+        "release", help="Publicar snapshot de modelos por commit, sem treino"
+    )
+    release.add_argument(
+        "--manifest", type=Path, default=PROJECT_ROOT / "configs/cloud-serving.yaml"
+    )
+    release.add_argument("--release", required=True, help="SHA completo do commit")
+    release.add_argument("--output-dir", type=Path, required=True)
+    release.add_argument(
+        "--from-push", action="store_true", help="Usar snapshot enviado pelo pre-push"
+    )
+    release.add_argument("--default-model", help="Alias ou joblib padrão para esta implantação")
+    sync = actions.add_parser("sync", help="Enviar todos os joblibs locais e associar ao commit")
+    sync.add_argument("--artifacts-dir", type=Path, default=PROJECT_ROOT / "artifacts")
+    sync.add_argument("--config-dir", type=Path, default=PROJECT_ROOT / "configs")
+    sync.add_argument("--commit", required=True)
+    for action in (upload, release, sync):
+        action.add_argument("--account-url", default=os.getenv("MODEL_STORAGE_ACCOUNT_URL"))
+        action.add_argument("--container", default=os.getenv("MODEL_STORAGE_CONTAINER", "models"))
     return parser
 
 
@@ -47,7 +80,35 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     try:
-        if args.command == "download":
+        if args.command == "models":
+            import json
+
+            from fraud_detection.blob_models import AzureBlobStore, publish_release, upload_model
+
+            if not args.account_url:
+                raise ValueError("Informe --account-url ou MODEL_STORAGE_ACCOUNT_URL.")
+            store = AzureBlobStore(args.account_url, args.container, auth_mode="default")
+            logging.getLogger("azure").setLevel(logging.WARNING)
+            if args.models_command == "upload":
+                result = upload_model(store, args.bundle, args.name, args.manifest)
+                print(json.dumps(result.model_dump(mode="json"), indent=2))
+                print(f"Referência salva em: {args.manifest}")
+            elif args.models_command == "release":
+                result = publish_release(
+                    store,
+                    args.manifest,
+                    args.release,
+                    args.output_dir,
+                    from_push=args.from_push,
+                    default_model=args.default_model,
+                )
+                print(json.dumps(result, indent=2))
+            else:
+                from fraud_detection.push_models import sync_push
+
+                result = sync_push(store, args.artifacts_dir, args.config_dir, args.commit)
+                print(json.dumps(result, indent=2))
+        elif args.command == "download":
             from fraud_detection.data import KaggleDownloader
 
             print(KaggleDownloader().download(args.data_dir, force=args.force))
@@ -112,7 +173,7 @@ def main(argv=None) -> int:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             predictions.to_csv(args.output, index=False)
             print(f"Predições salvas em {args.output}")
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, TypeError) as exc:
         parser.exit(1, f"Erro: {exc}\n")
     return 0
 

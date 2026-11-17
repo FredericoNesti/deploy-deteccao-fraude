@@ -1,0 +1,95 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "appName": {"type": "string"},
+    "location": {"type": "string", "defaultValue": "[resourceGroup().location]"},
+    "environmentId": {"type": "string"},
+    "identityId": {"type": "string"},
+    "identityClientId": {"type": "string"},
+    "image": {"type": "string"},
+    "acrServer": {"type": "string"},
+    "storageAccountUrl": {"type": "string"},
+    "storageContainer": {"type": "string"},
+    "manifestBlob": {"type": "string"},
+    "manifestSha256": {"type": "string"},
+    "defaultModelName": {"type": "string", "defaultValue": "random_forest-n500-seed1234-t0p5-20261117T000951Z-689636118e5b.joblib"},
+    "revisionSuffix": {"type": "string"},
+    "commit": {"type": "string", "minLength": 40, "maxLength": 40}
+  },
+  "resources": [
+    {
+      "type": "Microsoft.App/containerApps",
+      "apiVersion": "2024-03-01",
+      "name": "[parameters('appName')]",
+      "location": "[parameters('location')]",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": {"[parameters('identityId')]": {}}
+      },
+      "properties": {
+        "managedEnvironmentId": "[parameters('environmentId')]",
+        "configuration": {
+          "activeRevisionsMode": "Single",
+          "registries": [
+            {"server": "[parameters('acrServer')]", "identity": "[parameters('identityId')]"}
+          ],
+          "ingress": {
+            "external": true,
+            "targetPort": 8000,
+            "transport": "auto",
+            "allowInsecure": false
+          }
+        },
+        "template": {
+          "revisionSuffix": "[parameters('revisionSuffix')]",
+          "containers": [
+            {
+              "name": "api",
+              "image": "[parameters('image')]",
+              "resources": {"cpu": 1, "memory": "2Gi"},
+              "env": [
+                {"name": "MODEL_STORAGE_ACCOUNT_URL", "value": "[parameters('storageAccountUrl')]"},
+                {"name": "MODEL_STORAGE_CONTAINER", "value": "[parameters('storageContainer')]"},
+                {"name": "MODEL_MANIFEST_BLOB", "value": "[parameters('manifestBlob')]"},
+                {"name": "MODEL_MANIFEST_SHA256", "value": "[parameters('manifestSha256')]"},
+                {"name": "MODEL_CACHE_DIR", "value": "/tmp/fraud-models"},
+                {"name": "AZURE_AUTH_MODE", "value": "managed_identity"},
+                {"name": "AZURE_CLIENT_ID", "value": "[parameters('identityClientId')]"},
+                {"name": "RELEASE_COMMIT", "value": "[parameters('commit')]"},
+                {"name": "DEFAULT_MODEL_NAME", "value": "[parameters('defaultModelName')]"},
+                {"name": "ENABLE_TRAINING_API", "value": "false"},
+                {"name": "ENABLE_EVALUATION_API", "value": "false"}
+              ],
+              "probes": [
+                {
+                  "type": "Startup", "httpGet": {"path": "/health/live", "port": 8000},
+                  "periodSeconds": 60, "timeoutSeconds": 3, "failureThreshold": 10
+                },
+                {
+                  "type": "Liveness", "httpGet": {"path": "/health/live", "port": 8000},
+                  "periodSeconds": 30, "timeoutSeconds": 3, "failureThreshold": 3
+                },
+                {
+                  "type": "Readiness", "httpGet": {"path": "/health/ready", "port": 8000},
+                  "periodSeconds": 10, "timeoutSeconds": 3, "failureThreshold": 3
+                }
+              ]
+            }
+          ],
+          "scale": {
+            "minReplicas": 0,
+            "maxReplicas": 2,
+            "rules": [{"name": "http", "http": {"metadata": {"concurrentRequests": "10"}}}]
+          }
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "url": {
+      "type": "string",
+      "value": "[concat('https://', reference(resourceId('Microsoft.App/containerApps', parameters('appName')), '2024-03-01').configuration.ingress.fqdn)]"
+    }
+  }
+}

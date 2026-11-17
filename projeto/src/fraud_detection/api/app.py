@@ -1,4 +1,5 @@
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -8,9 +9,10 @@ from starlette.exceptions import HTTPException
 
 from fraud_detection.api.schemas import (
     ErrorResponse,
+    FileName,
     HealthResponse,
+    ModelListResponse,
     ModelMetadata,
-    ModelType,
     PredictionResponse,
     PredictRequest,
     TestRequest,
@@ -43,8 +45,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Treino explícito e inferência com artefatos carregados na inicialização. "
             "O limiar de classificação padrão é 0.9. Nenhum treino ocorre no startup."
         ),
-        responses={status: {"model": ErrorResponse} for status in (404, 409, 422, 500, 503)},
+        responses={status: {"model": ErrorResponse} for status in (403, 404, 409, 422, 500, 503)},
     )
+
+    @app.middleware("http")
+    async def release_header(request, call_next):
+        response = await call_next(request)
+        if commit := os.getenv("RELEASE_COMMIT"):
+            response.headers["X-Release-Commit"] = commit
+        return response
 
     @app.exception_handler(ServiceError)
     async def service_error(request, exc):
@@ -87,11 +96,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(status_code=200 if registry.ready else 503, content=result.model_dump())
 
     @app.get("/v1/models/{model_type}", response_model=ModelMetadata, tags=["models"])
-    def metadata(model_type: ModelType, request: Request):
-        return request.app.state.service.registry.get(model_type)[1]
+    def metadata(model_type: FileName, request: Request):
+        return request.app.state.service.registry.get(model_type, named=True)[1]
+
+    @app.get("/v1/models", response_model=ModelListResponse, tags=["models"])
+    def models(request: Request):
+        return {
+            "default_model_name": request.app.state.service.settings.default_model_name,
+            "models": [
+                entry[1] for _, entry in sorted(request.app.state.service.registry.loaded.items())
+            ],
+        }
 
     @app.post("/v1/train", response_model=TrainResponse, status_code=201, tags=["models"])
     def train(body: TrainRequest, request: Request):
+        if not request.app.state.service.settings.enable_training_api:
+            raise ServiceError(403, "training_disabled", "Treino HTTP desabilitado neste ambiente.")
         return request.app.state.service.train(body)
 
     @app.post("/v1/predict", response_model=PredictionResponse, tags=["models"])
@@ -100,6 +120,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.post("/v1/test", response_model=TestResponse, tags=["models"])
     def test(body: TestRequest, request: Request):
+        if not request.app.state.service.settings.enable_evaluation_api:
+            raise ServiceError(
+                403, "evaluation_disabled", "Avaliação HTTP desabilitada neste ambiente."
+            )
         return request.app.state.service.test(body)
 
     return app

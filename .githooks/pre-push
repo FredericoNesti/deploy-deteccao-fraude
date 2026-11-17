@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+PYTHON_BIN="${PYTHON_BIN:-${ROOT}/projeto/.venv/bin/python}"
+CLI_BIN="$(git config --get fraud.azureCliBin || true)"
+if [[ -n "$CLI_BIN" ]]; then
+  export PATH="${CLI_BIN}:$PATH"
+fi
+CONFIG_DIR="$(git config --get fraud.azureConfigDir || true)"
+if [[ -n "$CONFIG_DIR" && -z "${AZURE_CONFIG_DIR:-}" ]]; then
+  export AZURE_CONFIG_DIR="$CONFIG_DIR"
+fi
+
+while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
+  # PRs/features continuam com testes; a publicação/deploy é da branch principal.
+  if [[ "$REMOTE_REF" != refs/heads/main || "$LOCAL_SHA" =~ ^0+$ ]]; then
+    continue
+  fi
+  ACCOUNT_URL="${MODEL_STORAGE_ACCOUNT_URL:-$(git config --get fraud.storageAccountUrl || true)}"
+  CONTAINER="${MODEL_STORAGE_CONTAINER:-$(git config --get fraud.storageContainer || true)}"
+  if [[ -z "$ACCOUNT_URL" ]]; then
+    printf 'Configure fraud.storageAccountUrl antes do push; veja docs/AZURE_DEPLOY.md.\n' >&2
+    exit 1
+  fi
+  if [[ ! -x "$PYTHON_BIN" ]]; then
+    printf 'Python do projeto não encontrado: %s\n' "$PYTHON_BIN" >&2
+    exit 1
+  fi
+  # Recusa binários no commit antes de qualquer byte ser enviado ao GitHub.
+  git ls-tree -r --name-only -z "$LOCAL_SHA" | "$PYTHON_BIN" -c '
+import pathlib, sys
+names = sys.stdin.buffer.read().decode().split("\0")
+bad = [name for name in names if pathlib.Path(name).suffix.lower() in {".joblib", ".pkl", ".pickle", ".onnx", ".cbm"}]
+if bad:
+    print("Modelos binários não podem ser enviados ao GitHub: " + ", ".join(bad), file=sys.stderr)
+    sys.exit(1)
+'
+  printf 'Publicando joblibs locais no Azure Storage antes do push de %s...\n' "$LOCAL_SHA"
+  "$PYTHON_BIN" -m fraud_detection models sync \
+    --artifacts-dir "${ROOT}/projeto/artifacts" \
+    --config-dir "${ROOT}/projeto/configs" \
+    --commit "$LOCAL_SHA" \
+    --account-url "$ACCOUNT_URL" \
+    --container "${CONTAINER:-models}"
+done

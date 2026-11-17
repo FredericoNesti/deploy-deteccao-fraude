@@ -1,9 +1,14 @@
-name: Testes e contrato da API
+name: Testes e deploy Azure
 
 on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      model_name:
+        description: 'Joblib padrão: alias (rf-v1/rf-v2) ou nome completo do arquivo'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -30,9 +35,18 @@ jobs:
           cache: pip
           cache-dependency-path: projeto/pyproject.toml
       - name: Instalar projeto e todos os modelos
-        run: python -m pip install -e '.[boosting,dev]'
+        run: python -m pip install -e '.[boosting,dev,azure]'
+      - name: Impedir modelos binários no Git
+        working-directory: .
+        run: |
+          tracked="$(git ls-files '*.joblib' '*.pkl' '*.pickle' '*.onnx' '*.cbm')"
+          if [[ -n "$tracked" ]]; then
+            echo '::error::Modelos devem ficar no Azure Storage, não no GitHub.'
+            printf '%s\n' "$tracked"
+            exit 1
+          fi
       - name: Verificar estilo
-        run: python -m ruff check src tests
+        run: python -m ruff check src tests ../scripts
       - name: Executar testes e contrato da API com dados reais
         run: python -m pytest -ra --junitxml=reports/tests.xml
       - name: Guardar relatório de testes
@@ -42,3 +56,107 @@ jobs:
           name: testes-python-${{ matrix.python-version }}
           path: projeto/reports/tests.xml
           if-no-files-found: ignore
+
+  deploy:
+    name: Build, release de modelos e deploy
+    needs: tests
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency:
+      group: azure-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
+      AZURE_ACR_NAME: ${{ vars.AZURE_ACR_NAME }}
+      AZURE_CONTAINER_APP_NAME: ${{ vars.AZURE_CONTAINER_APP_NAME }}
+      AZURE_CONTAINERAPPS_ENVIRONMENT_ID: ${{ vars.AZURE_CONTAINERAPPS_ENVIRONMENT_ID }}
+      AZURE_RUNTIME_IDENTITY_ID: ${{ vars.AZURE_RUNTIME_IDENTITY_ID }}
+      AZURE_RUNTIME_CLIENT_ID: ${{ vars.AZURE_RUNTIME_CLIENT_ID }}
+      MODEL_STORAGE_ACCOUNT_URL: ${{ vars.MODEL_STORAGE_ACCOUNT_URL }}
+      MODEL_STORAGE_CONTAINER: ${{ vars.MODEL_STORAGE_CONTAINER || 'models' }}
+      DEFAULT_MODEL_NAME: ${{ inputs.model_name || vars.DEFAULT_MODEL_NAME || 'random_forest-n500-seed1234-t0p5-20261117T000951Z-689636118e5b.joblib' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: projeto/pyproject.toml
+      - name: Verificar configuração do deploy
+        shell: bash
+        run: |
+          for name in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_RESOURCE_GROUP AZURE_LOCATION AZURE_ACR_NAME AZURE_CONTAINER_APP_NAME AZURE_CONTAINERAPPS_ENVIRONMENT_ID AZURE_RUNTIME_IDENTITY_ID AZURE_RUNTIME_CLIENT_ID MODEL_STORAGE_ACCOUNT_URL; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Configure a variável de repositório $name. Consulte docs/AZURE_DEPLOY.md."
+              exit 1
+            fi
+          done
+      - name: Instalar cliente de publicação
+        run: python -m pip install -e 'projeto[azure]'
+      - name: Autenticar na Azure com OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ env.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+      - name: Build e upload da imagem versionada
+        id: image
+        shell: bash
+        run: |
+          server="$(az acr show --name "$AZURE_ACR_NAME" --query loginServer -o tsv)"
+          image="$server/deteccao-fraude:$GITHUB_SHA"
+          az acr login --name "$AZURE_ACR_NAME"
+          if az acr repository show --name "$AZURE_ACR_NAME" --image "deteccao-fraude:$GITHUB_SHA" --output none 2>/dev/null; then
+            echo 'Imagem deste commit já existe; reutilizando seu digest.'
+          else
+            docker build --file projeto/Dockerfile --tag "$image" projeto
+            docker push "$image"
+            az acr repository update --name "$AZURE_ACR_NAME" --image "deteccao-fraude:$GITHUB_SHA" --write-enabled false --output none
+          fi
+          digest="$(az acr repository show --name "$AZURE_ACR_NAME" --image "deteccao-fraude:$GITHUB_SHA" --query digest -o tsv)"
+          echo "server=$server" >> "$GITHUB_OUTPUT"
+          echo "image=$server/deteccao-fraude@$digest" >> "$GITHUB_OUTPUT"
+      - name: Atualizar modelos no Storage com release imutável por commit
+        run: |
+          fraude models release \
+            --from-push \
+            --default-model "$DEFAULT_MODEL_NAME" \
+            --release "$GITHUB_SHA" \
+            --output-dir "$RUNNER_TEMP/model-release"
+      - name: Implantar API no Container Apps
+        id: deploy
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          ACR_SERVER: ${{ steps.image.outputs.server }}
+        run: |
+          python scripts/azure_parameters.py \
+            --release-file "$RUNNER_TEMP/model-release/release.json" \
+            --output "$RUNNER_TEMP/app-parameters.json"
+          az deployment group create \
+            --resource-group "$AZURE_RESOURCE_GROUP" \
+            --template-file infra/containerapp.json \
+            --parameters "@$RUNNER_TEMP/app-parameters.json" \
+            --name "fraud-${GITHUB_SHA:0:12}" \
+            --output none
+          az extension add --name containerapp --upgrade --only-show-errors
+          fqdn="$(az containerapp show --name "$AZURE_CONTAINER_APP_NAME" --resource-group "$AZURE_RESOURCE_GROUP" --query properties.configuration.ingress.fqdn -o tsv)"
+          echo "url=https://$fqdn" >> "$GITHUB_OUTPUT"
+      - name: Verificar release, readiness e inferência de todos os modelos
+        env:
+          API_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          python scripts/smoke_release.py \
+            --url "$API_URL" \
+            --commit "$GITHUB_SHA" \
+            --manifest "$RUNNER_TEMP/model-release/serving.json" \
+            --payload projeto/examples/payload.json \
+            --default-model "$DEFAULT_MODEL_NAME"
+          printf '### Deploy concluído\n\nURL: %s\n\nCommit: `%s`\n' "$API_URL" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

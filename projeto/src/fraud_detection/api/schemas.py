@@ -1,6 +1,14 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, create_model
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictFloat,
+    StrictInt,
+    create_model,
+    model_validator,
+)
 
 from fraud_detection.config import FEATURES
 
@@ -44,15 +52,31 @@ class TrainRequest(ModelRequest):
     dataset: FileName = Field(default="creditcard.csv", description="CSV rotulado em DATA_DIR")
 
 
-class PredictRequest(ModelRequest):
+class ServingRequest(Contract):
+    model_name: FileName | None = Field(default=None, description="Alias permitido pelo manifesto")
+    model_type: ModelType | None = None
+    configuration_artifact: FileName | None = None
+    threshold: float = Field(default=0.9, gt=0, lt=1, allow_inf_nan=False, strict=True)
+
+    @model_validator(mode="after")
+    def require_model_selection(self):
+        if self.model_name is None and (
+            (self.model_type is None) != (self.configuration_artifact is None)
+        ):
+            raise ValueError("Informe model_type e configuration_artifact juntos, ou model_name.")
+        return self
+
+
+class PredictRequest(ServingRequest):
     transaction: Transaction
 
 
-class TestRequest(ModelRequest):
+class TestRequest(ServingRequest):
     dataset: FileName = Field(description="CSV rotulado e independente em DATA_DIR")
 
 
 class PredictionResponse(Contract):
+    model_name: str | None = None
     model_type: ModelType
     model_version: str
     fraud_probability: float
@@ -80,6 +104,7 @@ class TrainResponse(Contract):
 
 
 class TestResponse(Contract):
+    model_name: str | None = None
     model_type: ModelType
     model_version: str
     rows: int
@@ -101,11 +126,32 @@ class ModelConfiguration(Contract):
     threshold: float = Field(default=0.9, gt=0, lt=1)
 
 
+Sha256 = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+BlobPrefix = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,1023}$")]
+
+
+class BlobModelReference(Contract):
+    source: Literal["azure_blob"] = "azure_blob"
+    prefix: BlobPrefix
+    model_type: ModelType
+    model_version: FileName
+    files: dict[FileName, Sha256] = Field(min_length=3)
+
+    @model_validator(mode="after")
+    def validate_prefix_and_files(self):
+        if any(part in ("", ".", "..") for part in self.prefix.split("/")):
+            raise ValueError("Prefixo Blob inválido.")
+        if not {"metadata.json", "configuration.yaml", "metrics.json"} <= self.files.keys():
+            raise ValueError("Bundle incompleto.")
+        return self
+
+
 class ServingManifest(Contract):
-    models: dict[ModelType, str] = Field(default_factory=dict)
+    models: dict[FileName, str | BlobModelReference] = Field(default_factory=dict)
 
 
 class ModelMetadata(Contract):
+    model_name: str | None = None
     artifact_format_version: Literal[1] = 1
     model_type: ModelType
     model_version: str
@@ -117,6 +163,11 @@ class ModelMetadata(Contract):
     model_sha256: str
     metrics: Metrics
     library_versions: dict[str, str]
+
+
+class ModelListResponse(Contract):
+    default_model_name: str | None = None
+    models: list[ModelMetadata]
 
 
 class HealthResponse(Contract):
