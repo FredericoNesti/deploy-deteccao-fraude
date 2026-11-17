@@ -1,6 +1,6 @@
 {
   "name": "github-main",
   "issuer": "https://token.actions.githubusercontent.com",
-  "subject": "repo:FredericoNesti/deploy-deteccao-fraude:ref:refs/heads/main",
+  "subject": "repo:FredericoNesti@47975100/deploy-deteccao-fraude@1458922014:ref:refs/heads/main",
   "audiences": ["api://AzureADTokenExchange"]
 }

@@ -216,7 +216,8 @@ APP_OBJECT_ID="$(az ad app create --display-name fraud-github-deploy --query id 
 AZURE_CLIENT_ID="$(az ad app show --id "$APP_OBJECT_ID" --query appId -o tsv)"
 DEPLOY_PRINCIPAL_ID="$(az ad sp create --id "$AZURE_CLIENT_ID" --query id -o tsv)"
 
-# Na raiz do repositório. Ajuste subject no JSON se o owner/repositório mudar.
+# Na raiz do repositório. Confira o subject claim do login no GitHub Actions;
+# o subject do JSON deve ser exatamente igual, inclusive IDs e maiúsculas.
 az ad app federated-credential create --id "$APP_OBJECT_ID" \
   --parameters @infra/github-federation.example.json
 
@@ -232,6 +233,44 @@ Se a identidade runtime estiver fora desse Resource Group, conceda ao pipeline
 `Managed Identity Operator` no escopo dessa identidade para associá-la ao app.
 OIDC foi configurado para `refs/heads/main`; PRs não recebem acesso de deploy.
 [Autenticação GitHub com OIDC](https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect).
+
+### Corrigir `AADSTS700213` no login do workflow
+
+Esse erro significa que o token apresentado pelo GitHub não corresponde à credencial
+federada no Entra. No run que falhou, o subject apresentado foi:
+
+```text
+repo:FredericoNesti@47975100/deploy-deteccao-fraude@1458922014:ref:refs/heads/main
+```
+
+O exemplo `infra/github-federation.example.json` usa esse valor. Antes de aplicar em
+outro repositório, copie o `subject claim` de **Autenticar na Azure com OIDC →
+Federated token details**. Preserve IDs e maiúsculas exatamente como aparecem no
+token; não deduza o subject apenas pela URL do repositório.
+
+Para corrigir uma aplicação existente, use o mesmo Application (client) ID da
+variável de repositório `AZURE_CLIENT_ID`, com login local no tenant correspondente:
+
+```bash
+az login --tenant "<AZURE_TENANT_ID-do-GitHub>"
+AZURE_CLIENT_ID="<AZURE_CLIENT_ID-do-GitHub>"
+APP_OBJECT_ID="$(az ad app show --id "$AZURE_CLIENT_ID" --query id -o tsv)"
+az ad app federated-credential list --id "$APP_OBJECT_ID" \
+  --query '[].{id:id,name:name,subject:subject,issuer:issuer,audiences:audiences}' -o json
+
+# Use o ID da credencial destinada ao deploy da main, exibido acima.
+az ad app federated-credential update --id "$APP_OBJECT_ID" \
+  --federated-credential-id "<id-da-credencial-da-main>" \
+  --parameters @infra/github-federation.example.json
+```
+
+Se não existir credencial para a `main`, use `create` no lugar de `update`, sem
+`--federated-credential-id`. O issuer deve ser
+`https://token.actions.githubusercontent.com` e a audience `api://AzureADTokenExchange`.
+Depois da propagação da alteração, execute **Re-run failed jobs** no GitHub Actions.
+Alterar apenas o JSON no Git não atualiza a credencial já criada no Entra.
+
+[Referência do erro e correspondência exata do subject](https://github.com/Azure/login#troubleshooting).
 
 No repositório GitHub, abra **Settings → Secrets and variables → Actions → Variables**
 e configure as variáveis de repositório abaixo. IDs e nomes não são senhas.
