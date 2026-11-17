@@ -265,31 +265,30 @@ O treino usa as divisões estratificadas já documentadas, sem usar o teste para
 
 Os arquivos [`configs/random_forest-v1.yaml`](configs/random_forest-v1.yaml) e
 [`configs/random_forest-v2.yaml`](configs/random_forest-v2.yaml) são configurações
-editáveis. O script usa os valores atuais de cada arquivo, incluindo o limiar.
+editáveis. O comando `train --config` usa os valores atuais de cada arquivo, incluindo o limiar.
 Para comparar nas mesmas partições, mantenha a mesma seed inteira e as mesmas frações
 nos dois YAMLs. Use o mesmo CSV, sem alterações entre as execuções.
 Mais árvores não garantem desempenho melhor.
 
-Com a API em execução e o dataset disponível, execute a partir da raiz do repositório:
+Com a `.venv` ativada e o dataset disponível, execute dentro de `projeto/`, um YAML por vez:
 
 ```bash
-bash projeto/examples/train_models.sh
+fraude train --config configs/random_forest-v1.yaml
 
-# Para outro endereço:
-API_URL="https://<endereco-da-sua-api>" bash projeto/examples/train_models.sh
+fraude train --config configs/random_forest-v2.yaml
 ```
 
-Cada resposta informa `model_version` e `artifact_directory` próprios. Os nomes v1/v2
+O comando chama `FraudService.train()` diretamente, sem HTTP, servidor ou manifesto carregado.
+Com `--config`, os hiperparâmetros vêm do YAML; `--data-path` e `--output-dir` permitem
+escolher o CSV e a pasta dos bundles. O padrão é `data/raw/creditcard.csv` e
+`artifacts/training/`. Cada execução imprime versão, diretório e nome do joblib.
+Os nomes v1/v2
 identificam os experimentos; a versão efetiva do bundle é o identificador único gerado
-pela API. Cada diretório contém o modelo, metadados, configuração resolvida, métricas
+pelo método de treino. Cada diretório contém o modelo, metadados, configuração resolvida, métricas
 e importância das features. Treinar a v2 não sobrescreve a v1 nem promove o artefato.
 
-O script valida ambos os YAMLs antes de treinar, copia o `threshold` de cada um para a
-requisição, consulta liveness e envia os dois treinos sequencialmente. Readiness não
-é pré-requisito para treinar. Requests e respostas são salvos em um diretório único
-em `reports/training_requests/`; os bundles ficam no servidor da API, no caminho
-informado pela resposta. Em caso de falha, o script para, preservando o erro.
-Ele não executa upload para Azure nem promove modelos.
+O treino local preserva `random_state: null`, quando configurado, e o threshold do YAML.
+Não executa upload para Azure nem promove modelos.
 
 Reavalie os limiares de cada novo artefato na validação;
 o valor 0.82 do estudo do modelo anterior não se aplica automaticamente ao retreino.
@@ -333,7 +332,8 @@ mantém liveness, mas impede readiness. Use apenas bundles confiáveis: SHA-256 
 alteração acidental, não substitui assinatura e não torna joblib seguro para conteúdo não confiável.
 O nome do arquivo é lido de `metadata.json`, campo `model_file`. Bundles antigos sem
 esse campo continuam compatíveis, usando `model.joblib`. Os nomes únicos se aplicam
-aos bundles produzidos por `/v1/train`; o comando CLI `fraude train` mantém seu formato.
+aos bundles produzidos por `/v1/train` e `fraude train --config`; sem `--config`,
+o comando CLI `fraude train` mantém seu formato anterior.
 Os bundles da API incluem metadados; um `model.joblib` isolado do CLI não basta para serving.
 
 ### Inferência: `POST /v1/predict`

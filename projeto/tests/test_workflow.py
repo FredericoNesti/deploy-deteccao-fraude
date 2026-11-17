@@ -139,3 +139,50 @@ def test_eda_generates_tables_and_figures(tmp_path, transactions):
     hourly = pd.read_csv(tmp_path / "hourly_statistics.csv")
     assert hourly["count"].sum() == len(transactions)
     assert "Hour" not in transactions.columns
+
+
+def test_cli_trains_each_yaml_without_http_and_preserves_unique_bundles(tmp_path, transactions):
+    import yaml
+
+    data = tmp_path / "creditcard.csv"
+    transactions.to_csv(data, index=False)
+    output = tmp_path / "bundles"
+    names = []
+    for index, threshold in enumerate((0.5, 0.8), start=1):
+        config = tmp_path / f"random_forest-v{index}.yaml"
+        config.write_text(
+            yaml.safe_dump(
+                {
+                    "model_type": "random_forest",
+                    "n_estimators": index * 2,
+                    "n_jobs": 1,
+                    "random_state": None,
+                    "threshold": threshold,
+                }
+            )
+        )
+        assert (
+            main(
+                [
+                    "train",
+                    "--config",
+                    str(config),
+                    "--data-path",
+                    str(data),
+                    "--output-dir",
+                    str(output),
+                ]
+            )
+            == 0
+        )
+    bundles = list((output / "random_forest").iterdir())
+    assert len(bundles) == 2
+    for bundle in bundles:
+        metadata = json.loads((bundle / "metadata.json").read_text())
+        resolved = yaml.safe_load((bundle / "configuration.yaml").read_text())
+        name = metadata["model_file"]
+        assert f"-n{resolved['n_estimators']}-seednull-t" in name
+        assert metadata["threshold"] == resolved["threshold"]
+        assert joblib.load(bundle / name).threshold == resolved["threshold"]
+        names.append(name)
+    assert len(set(names)) == 2

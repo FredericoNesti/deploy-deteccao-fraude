@@ -56,6 +56,21 @@ para respostas HTTP 4xx/5xx; nos exemplos inválidos, isso é esperado.
 
 ## Treinar com os dois YAMLs
 
+Para treinar localmente, sem API nem script Bash, execute dentro de `projeto/`
+com a `.venv` ativada, um YAML por vez:
+
+```bash
+fraude train --config configs/random_forest-v1.yaml
+fraude train --config configs/random_forest-v2.yaml
+```
+
+O comando chama o método de treinamento diretamente e salva os bundles versionados
+em `artifacts/training/`, com nome único contendo árvores, seed e limiar.
+Os hiperparâmetros vêm do YAML. Use `--data-path` ou `--output-dir` para alterar
+os caminhos locais de entrada e saída.
+
+### Alternativa por HTTP
+
 Com as dependências do projeto instaladas, a API iniciada e o CSV disponível no
 `DATA_DIR` do servidor, execute:
 
